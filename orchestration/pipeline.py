@@ -700,13 +700,15 @@ class LateSessionPipeline:
         from data_provider.sector_filter import SectorFilter
         sf = SectorFilter(self.preloader, self.config)
 
-        # 熊市扩展候选池: 动态选取涨幅top-10行业 (vs 中性/牛市固定5个)
-        max_sectors = None
-        if self.regime == "bear":
-            max_sectors = getattr(self.config, 's0_sector_count_bear', 10)
+        bear_market = self.regime == "bear"
+        max_sectors = (
+            self.config.s0_sector_count_bear if bear_market
+            else max(0, self.config.s0_sector_count_normal)
+        )
+        if bear_market:
             logger.info(f"S0 熊市模式: 行业扩展至 top-{max_sectors}")
 
-        codes, sector_map = sf.filter(max_sectors=max_sectors)
+        codes, sector_map = sf.filter(max_sectors=max_sectors, fallback_to_fixed=not bear_market)
         self._s0_sector_map = sector_map
 
         self.funnel.stats['s0_count'] = len(codes)

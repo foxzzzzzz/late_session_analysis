@@ -111,6 +111,9 @@ def test_all_web_seeded_defaults_match_runtime_config_instances(tmp_path, monkey
                 continue
             key = f"backtest.{f.name}"
             row = DbConfig.query.filter_by(key=key).first()
+            if f.name == "s0_sector_count_normal":
+                assert row is None, key
+                continue
             assert row is not None, key
             assert row.value == expected_string(getattr(backtest, f.name)), key
 

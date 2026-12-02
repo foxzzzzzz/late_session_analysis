@@ -146,6 +146,7 @@ class SystemConfig:
     s0_top_n: int = 3
     s0_max_n: int = 5
     s0_min_stocks: int = 200
+    s0_sector_count_normal: int = 8  # 牛市/中性动态板块数，0为固定板块
     s0_sector_count_bear: int = 10   # 熊市扩展: 动态选取top-10涨幅行业
 
     # === S1 K线形态预筛选 ===
@@ -254,6 +255,9 @@ class SystemConfig:
         self.s0_top_n = int(os.getenv("S0_TOP_N", str(self.s0_top_n)))
         self.s0_max_n = int(os.getenv("S0_MAX_N", str(self.s0_max_n)))
         self.s0_min_stocks = int(os.getenv("S0_MIN_STOCKS", str(self.s0_min_stocks)))
+        self.s0_sector_count_normal = int(os.getenv(
+            "S0_SECTOR_COUNT_NORMAL", str(self.s0_sector_count_normal)
+        ))
 
         # S1 K线
         self.kline_min_atr_pct = float(os.getenv("KLINE_MIN_ATR_PCT", str(self.kline_min_atr_pct)))

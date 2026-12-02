@@ -135,22 +135,27 @@ def seed_system_config() -> int:
                 SystemConfig,
                 source=live,
                 category="threshold_live",
-                overrides={**sched_overrides, **api_overrides},
+                overrides={
+                    **sched_overrides,
+                    **api_overrides,
+                    "s0_sector_count_normal": (
+                        "threshold_live", "牛市/中性按涨幅选取的行业数量，0 使用固定板块",
+                    ),
+                },
             ),
             "live",
         )
     )
-    rows.extend(
-        _scope_threshold_rows(
-            _collect_dataclass_fields(
-                BacktestConfig,
-                source=bt,
-                category="threshold_backtest",
-                overrides=bt_overrides,
-            ),
-            "backtest",
-        )
+    backtest_rows = _collect_dataclass_fields(
+        BacktestConfig,
+        source=bt,
+        category="threshold_backtest",
+        overrides=bt_overrides,
     )
+    rows.extend(_scope_threshold_rows(
+        [row for row in backtest_rows if row["key"] != "s0_sector_count_normal"],
+        "backtest",
+    ))
 
     # ── regime overrides: flatten bull/bear nested dicts ────
     regime_label = {"bull": "牛市", "bear": "熊市"}

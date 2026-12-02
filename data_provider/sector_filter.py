@@ -1,4 +1,4 @@
-"""S0 板块预筛选 — 从 .env 配置板块直接匹配成分股 → 候选股票池
+"""S0 板块预筛选 — 按行业涨幅或固定配置选板块，再匹配成分股。
 
 数据源:
   1. baostock CSRC行业分类缓存 (data/sector_constituents_cache.json) — 主力
@@ -6,6 +6,7 @@
 """
 import json
 import logging
+import math
 import os
 import random
 import time
@@ -63,7 +64,7 @@ _ENV_TO_CSRC_KEYWORDS = [
 
 
 class SectorFilter:
-    """S0 板块预筛选：.env配置板块 → 匹配成分股 → 候选股票池
+    """S0 板块预筛选：选取目标板块并匹配成分股，生成候选股票池。
 
     数据源:
       1. baostock CSRC行业分类缓存 — 主力数据源
@@ -77,86 +78,75 @@ class SectorFilter:
         self.stock_sector_map: dict[str, str] = {}
         self._baostock_cache: Optional[dict] = None
 
-    def filter(self, max_sectors: int = None) -> tuple[list[str], dict[str, str]]:
-        """执行 S0 预筛选
+    def filter(
+        self, max_sectors: Optional[int] = None, *, fallback_to_fixed: bool = False
+    ) -> tuple[list[str], dict[str, str]]:
+        """按涨幅取前 N 个行业，或在未设置 N 时使用固定板块。
 
-        从 .env TARGET_SECTORS 读取目标板块 → 匹配成分股 → 合并去重
-
-        Args:
-            max_sectors: 限制板块数 (熊市扩展用)。若设置且preloader有行业表现数据,
-                         则按涨幅取top-N行业, 忽略.env固定配置。
-        Returns:
-            (候选股票代码列表, 股票代码→板块名称映射)
+        牛市和中性启用 fallback_to_fixed，在行业行情或合并后的成分股不足时使用固定板块。
         """
         t0 = time.time()
+        fixed_sectors = self.config.target_sectors if self.config else []
+        performance = self.preloader.sector_performance if self.preloader else {}
+        if max_sectors and fallback_to_fixed:
+            performance = {
+                name: change for name, change in performance.items()
+                if name and math.isfinite(change)
+            }
 
-        # 1. 确定目标板块
-        if max_sectors and self.preloader and self.preloader.sector_performance:
-            # 动态选取: 按行业涨幅排名取 top-N
-            ranked = sorted(
-                self.preloader.sector_performance.items(),
-                key=lambda x: x[1], reverse=True,
-            )
+        sectors = fixed_sectors
+        use_dynamic = (
+            bool(max_sectors and performance)
+            and (not fallback_to_fixed or len(performance) >= max_sectors)
+        )
+        if use_dynamic:
+            ranked = sorted(performance.items(), key=lambda item: item[1], reverse=True)
             sectors = [name for name, _ in ranked[:max_sectors]]
-            logger.info(
-                f"S0 动态板块 (top-{max_sectors} 涨幅): {sectors[:5]}..."
+            logger.info(f"S0 动态板块 (top-{max_sectors} 涨幅): {sectors}")
+        elif max_sectors and fallback_to_fixed:
+            logger.warning(
+                f"S0 行业行情不足 ({len(performance)}/{max_sectors} 个有效行业)，回退固定板块"
             )
-        else:
-            if max_sectors:
-                reason = (
-                    f"preloader={self.preloader is not None}, "
-                    f"perf_empty={not self.preloader.sector_performance if self.preloader else 'N/A'}"
-                )
-                logger.warning(f"S0 动态板块跳过 (max_sectors={max_sectors}, {reason}), 回退固定板块")
-            sectors = self.config.target_sectors if self.config else []
+        elif max_sectors and fixed_sectors:
+            sectors = list(dict.fromkeys(kw for kw, _ in _ENV_TO_CSRC_KEYWORDS))
+            logger.warning(f"S0 熊市回退: 因缺少行业行情数据，扩展至全部 {len(sectors)} 个关键词板块")
 
-            # 熊市扩展回退: 当 sector_performance 为空时，用所有关键词板块替代固定5板块
-            if max_sectors and sectors:
-                all_sectors = list(dict.fromkeys(kw for kw, _ in _ENV_TO_CSRC_KEYWORDS))
-                sectors = all_sectors
-                logger.warning(
-                    f"S0 熊市回退: 因缺少行业行情数据，扩展至全部 {len(sectors)} 个关键词板块 "
-                    f"(规避固定板块候选不足问题)"
-                )
+        cache_count, akshare_count = self._collect_candidates(sectors)
+        if use_dynamic and fallback_to_fixed and len(self.stock_sector_map) < self.min_stocks:
+            logger.warning(
+                f"S0 动态板块成分股不足 ({len(self.stock_sector_map)}/{self.min_stocks} 只)，回退固定板块"
+            )
+            sectors = fixed_sectors
+            cache_count, akshare_count = self._collect_candidates(sectors)
+        if not sectors:
+            return [], self.stock_sector_map
 
+        logger.info(f"S0 目标板块 ({len(sectors)}个): {sectors}")
+        codes = list(self.stock_sector_map)
+        elapsed = time.time() - t0
+        logger.info(
+            f"S0 完成 ({elapsed:.1f}s): "
+            f"{len(codes)} 只候选股票 (baostock: {cache_count}, "
+            f"akshare: {akshare_count}, 合并: {len(codes)})"
+        )
+        return codes, self.stock_sector_map
+
+    def _collect_candidates(self, sectors: list[str]) -> tuple[int, int]:
+        self.stock_sector_map = {}
         if not sectors:
             logger.error("S0: 未配置 TARGET_SECTORS，无法预筛选")
-            return [], {}
+            return 0, 0
 
-        logger.info(f"S0 目标板块 ({len(sectors)}个): {sectors[:5]}..."
-                     if len(sectors) > 5 else f"S0 目标板块 ({len(sectors)}个): {sectors}")
-
-        # 2. baostock 缓存匹配 (主力，必有)
+        # 两个数据源依次填充 stock_sector_map，保留缓存先匹配的板块。
         cache_stocks = self._get_stocks_from_cache(sectors)
-
-        # 3. akshare 成分股API (补充，成功则合并)
-        # 当baostock已返回足够股票时跳过，避免交易时段API拥堵
+        akshare_count = 0
         if len(cache_stocks) >= self.min_stocks:
-            akshare_stocks = []
             logger.debug(
                 f"S0 跳过akshare补充 (baostock已有{len(cache_stocks)}只 >= {self.min_stocks})"
             )
         else:
-            akshare_stocks = self._get_constituent_stocks_via_akshare(sectors)
-
-        # 4. 合并去重
-        merged: dict[str, str] = {}
-        for code in cache_stocks:
-            merged[code] = self.stock_sector_map.get(code, '')
-        for code in akshare_stocks:
-            if code not in merged:
-                merged[code] = self.stock_sector_map.get(code, '')
-
-        self.stock_sector_map = merged
-        codes = list(merged.keys())
-
-        elapsed = time.time() - t0
-        logger.info(
-            f"S0 完成 ({elapsed:.1f}s): "
-            f"{len(codes)} 只候选股票 (baostock: {len(cache_stocks)}, "
-            f"akshare: {len(akshare_stocks)}, 合并: {len(codes)})"
-        )
-        return codes, self.stock_sector_map
+            akshare_count = len(self._get_constituent_stocks_via_akshare(sectors))
+        return len(cache_stocks), akshare_count
 
     # === baostock CSRC行业缓存 ===
 

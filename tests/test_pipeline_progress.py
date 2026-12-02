@@ -3,6 +3,7 @@ import logging
 import threading
 import pytest
 from datetime import date, datetime
+from types import SimpleNamespace
 
 def make_web_app(tmp_path, monkeypatch):
     monkeypatch.setenv('WEB_INSTANCE_DIR', str(tmp_path / 'instance'))
@@ -14,7 +15,9 @@ def make_web_app(tmp_path, monkeypatch):
 
 
 def test_stage_progress_is_visible_before_run_finishes(tmp_path, monkeypatch, caplog):
-    from web.models import db, PipelineRun
+    from data_provider.sector_filter import SectorFilter
+    from orchestration.pipeline import LateSessionPipeline
+    from web.models import db, PipelineRun, SystemConfig
     from web.routes.pipeline import _log_handler
     from web.services.pipeline_service import PipelineService
     from orchestration.stage_tracker import StageTracker
@@ -22,27 +25,43 @@ def test_stage_progress_is_visible_before_run_finishes(tmp_path, monkeypatch, ca
     app = make_web_app(tmp_path, monkeypatch)
     caplog.set_level(logging.INFO)
     observed = []
+    monkeypatch.setattr(SectorFilter, '_load_baostock_cache', lambda self: {
+        'J67 资本市场服务': [f'{i:06d}' for i in range(579)],
+    })
 
     class FakePipeline:
+        _run_stage0 = LateSessionPipeline._run_stage0
+
         def __init__(self, config, test_mode):
-            self.regime = 'bear'
+            self.config = config
+            self.preloader = SimpleNamespace(sector_performance={'银行': 1.0})
+            self.regime = 'neutral'
             self.tracker = StageTracker()
+            self.funnel = SimpleNamespace(stats={})
             self.top30 = []
 
+        def _log_low_count(self, codes, stage):
+            pass
+
         def run(self, stages=None):
-            self.tracker.stage_start('S0_板块预筛选', 5000)
-            self.tracker.stage_end('S0_板块预筛选', 579)
+            codes = self._run_stage0()
             logging.getLogger('data_provider.kline_provider').info('日线加载中')
             with app.test_client() as client:
                 response = client.get(f'/pipeline/status/{run_id}?after=0')
                 assert response.status_code == 200
                 observed.append(response.get_json())
-            self.tracker.stage_start('S1_K线扫描', 579)
+            self.tracker.stage_start('S1_K线扫描', len(codes))
             raise RuntimeError('test failure after S0')
 
     monkeypatch.setattr('orchestration.pipeline.LateSessionPipeline', FakePipeline)
     original_handlers = list(logging.getLogger().handlers)
     with app.app_context():
+        for key, value in {
+            'live.s0_sector_count_normal': '2',
+            'live.s0_min_stocks': '200',
+            'live.target_sectors': json.dumps(['证券']),
+        }.items():
+            db.session.get(SystemConfig, key).value = value
         run = PipelineRun(trading_date=date.today(), status='running', started_at=datetime.now())
         db.session.add(run)
         db.session.commit()
@@ -55,8 +74,11 @@ def test_stage_progress_is_visible_before_run_finishes(tmp_path, monkeypatch, ca
     assert list(logging.getLogger().handlers) == original_handlers
     assert observed[0]['status'] == 'running'
     assert observed[0]['stages'] == {'S0': 579}
-    assert observed[0]['regime'] == 'bear'
-    assert any('日线加载中' in log['message'] for log in observed[0]['logs'])
+    assert observed[0]['regime'] == 'neutral'
+    messages = [log['message'] for log in observed[0]['logs']]
+    assert any('行业行情不足 (1/2 个有效行业)，回退固定板块' in message for message in messages)
+    assert any("S0 目标板块 (1个): ['证券']" in message for message in messages)
+    assert any('日线加载中' in message for message in messages)
 
 
 def test_status_cursor_and_completed_page(tmp_path, monkeypatch):
