@@ -540,7 +540,9 @@ class KlineProvider:
     # ================================================================
 
     @staticmethod
-    def compute_late_metrics(df_5min: pd.DataFrame) -> dict:
+    def compute_late_metrics(
+        df_5min: pd.DataFrame, *, completed_bars: pd.DataFrame | None = None,
+    ) -> dict:
         """从5分钟K线计算尾盘异动指标
 
         Args:
@@ -549,7 +551,8 @@ class KlineProvider:
         Returns:
             dict with: price_at_1430, late_price_change, morning_volume,
                        afternoon_volume, late_volume_ratio, last_5min_volume,
-                       last_5min_volume_pct, broke_high, intraday_high
+                       last_5min_volume_pct, last_bar_volume, last_bar_volume_pct,
+                       broke_high, intraday_high
         """
         if df_5min is None or df_5min.empty:
             return _empty_late_metrics()
@@ -622,6 +625,16 @@ class KlineProvider:
         raw_vol_col = "volume" if "volume" in df.columns else "vol"
         last_5min_raw_vol = float(df.loc[last_5min_mask, raw_vol_col].sum()) if raw_vol_col in df.columns else 0.0
 
+        # HTTP 调用方可提供已按时间排序的完成 bar，保留旧窗口的输入口径。
+        if completed_bars is None:
+            latest_bar = df.loc[df["_t"] == df["_t"].max()].tail(1)
+            strict_total = total_vol
+        else:
+            latest_bar = completed_bars.tail(1)
+            strict_total = float(completed_bars[vol_col].sum())
+        last_bar_volume = float(latest_bar[raw_vol_col].sum()) if raw_vol_col in df.columns else 0.0
+        last_bar_pct = float(latest_bar[vol_col].sum()) / max(strict_total, 1.0) * 100
+
         # 突破日内高点
         pre_1430 = df[minute_of_day < 14 * 60 + 30]
         after_1430 = df[minute_of_day >= 14 * 60 + 30]
@@ -638,6 +651,8 @@ class KlineProvider:
             "late_volume_ratio": round(late_volume_ratio, 4),
             "last_5min_volume": last_5min_raw_vol,
             "last_5min_volume_pct": round(last_5min_vol_pct, 2),
+            "last_bar_volume": last_bar_volume,
+            "last_bar_volume_pct": round(last_bar_pct, 2),
             "broke_high": broke_high,
             "intraday_high": intraday_high,
         }
@@ -652,6 +667,8 @@ def _empty_late_metrics() -> dict:
         "late_volume_ratio": 0.0,
         "last_5min_volume": 0.0,
         "last_5min_volume_pct": 0.0,
+        "last_bar_volume": 0.0,
+        "last_bar_volume_pct": 0.0,
         "broke_high": False,
         "intraday_high": 0.0,
     }

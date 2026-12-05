@@ -122,6 +122,9 @@ class StockContext:
     final_rank: int = 0
     recommendation: str = ""            # strong_buy/buy/watch/skip
 
+    last_bar_volume: float = 0.0
+    last_bar_volume_pct: float = 0.0
+
     def _get_effective_limit_up(self) -> float:
         """获取有效涨停价，limit_up=0时从pre_close+代码推断"""
         if self.limit_up > 0:

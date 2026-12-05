@@ -92,3 +92,18 @@ def fetch_stock_5min(code, bars=48, now=None):
         return None
     df.attrs.update(source='sina_http', amount_estimated=True)
     return df.reset_index(drop=True)
+
+
+def fetch_zz1000_overnight(lookback, decision_date):
+    """中证1000 隔夜收益以开盘日为键，缺当日日线时由调用方降级。"""
+    from screening.ranking_mode import overnight_returns
+
+    df = _fetch("sh000852", 240, lookback + 2)
+    if df is None:
+        return {}
+    bars = {
+        day.strftime("%Y%m%d"): (opening, close)
+        for day, opening, close in df[["datetime", "open", "close"]].itertuples(index=False, name=None)
+        if day.strftime("%Y%m%d") <= decision_date
+    }
+    return overnight_returns(bars, sorted(bars))

@@ -7,6 +7,8 @@ from typing import Optional
 from pathlib import Path
 
 from screening.attention_filter import AttentionFilterConfig
+from screening.ranking_mode import RankingConfig
+from orchestration.data_health import DataHealthConfig
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +185,45 @@ class SystemConfig:
     attn_exclude_max_turnover_rate: float = 0.0
     attn_exclude_max_vol_ratio: float = 0.0
     attn_exclude_min_pool: int = 10
+
+    # === S2 数据健康及影子排序 ===
+    s2_health_window_start: str = "14:50"
+    s2_health_failed_coverage: float = 0.50
+    s2_health_degraded_coverage: float = 0.80
+    s2_health_min_rounds: int = 2
+    s2_health_completion_grace_seconds: int = 60
+    rank_mode_enabled: bool = False
+    rank_top_k: int = 5
+    rank_w_tail: float = 1.0
+    rank_w_turnover: float = 1.0
+    rank_w_vol_ratio: float = 1.0
+    rank_market_switch: bool = False
+    rank_market_lookback: int = 5
+    rank_market_threshold: float = 0.0
+    late_window_strict: bool = False
+
+    def get_data_health_config(self) -> DataHealthConfig:
+        return DataHealthConfig(
+            failed_coverage=self.s2_health_failed_coverage,
+            degraded_coverage=self.s2_health_degraded_coverage,
+            min_rounds=self.s2_health_min_rounds,
+            window_start=self.s2_health_window_start,
+            window_end=self.s2_window_end,
+            completion_grace_seconds=self.s2_health_completion_grace_seconds,
+        )
+
+    def get_ranking_config(self) -> RankingConfig:
+        return RankingConfig(
+            enabled=self.rank_mode_enabled,
+            top_k=self.rank_top_k,
+            w_tail=self.rank_w_tail,
+            w_turnover=self.rank_w_turnover,
+            w_vol_ratio=self.rank_w_vol_ratio,
+            use_strict_tail=self.late_window_strict,
+            market_switch=self.rank_market_switch,
+            market_lookback=self.rank_market_lookback,
+            market_threshold=self.rank_market_threshold,
+        )
 
     def get_attention_filter_config(self) -> AttentionFilterConfig:
         return AttentionFilterConfig(
@@ -375,6 +416,27 @@ class SystemConfig:
         # Pipeline time windows
         self.s2_window_end = os.getenv("S2_WINDOW_END", self.s2_window_end)
         self.s3_window_end = os.getenv("S3_WINDOW_END", self.s3_window_end)
+
+        for key, parse in (
+            ("s2_health_window_start", str),
+            ("s2_health_failed_coverage", float),
+            ("s2_health_degraded_coverage", float),
+            ("s2_health_min_rounds", int),
+            ("s2_health_completion_grace_seconds", int),
+            ("rank_top_k", int),
+            ("rank_w_tail", float),
+            ("rank_w_turnover", float),
+            ("rank_w_vol_ratio", float),
+            ("rank_market_lookback", int),
+            ("rank_market_threshold", float),
+        ):
+            raw = os.getenv(key.upper())
+            if raw is not None:
+                setattr(self, key, parse(raw))
+        for key in ("rank_mode_enabled", "rank_market_switch", "late_window_strict"):
+            raw = os.getenv(key.upper())
+            if raw is not None:
+                setattr(self, key, raw.lower() in ("1", "true", "yes"))
 
         # 时间循环
         self.s1_loop_interval = int(os.getenv("S1_LOOP_INTERVAL", str(self.s1_loop_interval)))
