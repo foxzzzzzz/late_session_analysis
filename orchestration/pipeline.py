@@ -9,6 +9,7 @@
 """
 import time
 import logging
+from collections import Counter
 from datetime import datetime, timedelta
 from dataclasses import asdict, is_dataclass
 from typing import Optional
@@ -28,6 +29,7 @@ from data_provider.kline_provider import KlineProvider
 from data_provider.board_utils import get_limit_pct
 from data_provider.news_fetcher import NewsFetcher
 from screening.context import StockContext
+from screening.attention_filter import apply_attention_exclusion
 from screening.funnel import FunnelPipeline, FunnelConfig
 from screening.cache import StockMetricsCache
 from analysis.llm_client import LLMClient
@@ -741,12 +743,27 @@ class LateSessionPipeline:
             logger.info(f"S1 K线形态通过: {len(contexts)} 只")
             self._log_low_count(contexts, "S1 K线形态")
 
+        snapshot_contexts = contexts
+        filter_extra = None
+        if self.config.attn_exclude_enabled:
+            contexts = apply_attention_exclusion(contexts, self.config.get_attention_filter_config())
+            retained_ids = {id(ctx) for ctx in contexts}
+            excluded = [ctx for ctx in snapshot_contexts if id(ctx) not in retained_ids]
+            reasons = Counter(
+                reason
+                for ctx in excluded
+                for reason in ctx.data_quality_flags["attention_excluded"].split(",")
+            )
+            logger.info("S1 注意力排除: %d 只, 原因分布: %s", len(excluded), dict(reasons))
+            filter_extra = {"attention_excluded_codes": [ctx.code for ctx in excluded]}
+
         self._write_stage_snapshot(
             stage="S1",
             iteration=1,
-            contexts=contexts,
-            input_codes=s0_codes or [c.code for c in contexts],
+            contexts=snapshot_contexts,
+            input_codes=s0_codes or [c.code for c in snapshot_contexts],
             passed_contexts=contexts,
+            filter_extra=filter_extra,
         )
 
         self.tracker.stage_end("S1_K线扫描", len(contexts))

@@ -96,3 +96,27 @@ def test_write_stage_snapshot_ignores_store_errors():
     )
 
     pipeline._snapshot_store.write_stage_snapshot.assert_called_once()
+
+
+def test_s1_attention_keeps_full_snapshot_but_only_retained_codes_pass():
+    pipeline = make_pipeline()
+    pipeline.config.attn_exclude_enabled = True
+    pipeline.config.attn_exclude_mode = "absolute"
+    pipeline.config.attn_exclude_max_turnover_rate = 3.0
+    retained = make_ctx("000001")
+    excluded = make_ctx("000002")
+    excluded.turnover_rate = 5.0
+    kline_rejected = make_ctx("000003")
+    kline_rejected.turnover_rate = 10.0
+    pipeline._fetch_and_convert = MagicMock(return_value=[retained, excluded, kline_rejected])
+    pipeline._enrich_contexts = MagicMock()
+
+    with patch("screening.layer_kline.screen_kline", return_value=[retained, excluded]):
+        passed = pipeline._run_stage1(["000001", "000002", "000003"])
+
+    assert passed == [retained]
+    snapshot = pipeline._snapshot_store.write_stage_snapshot.call_args.kwargs
+    assert [quote["code"] for quote in snapshot["quotes"]] == ["000001", "000002"]
+    assert snapshot["quotes"][1]["data_quality_flags"]["attention_excluded"] == "turnover_rate"
+    assert snapshot["filter_result"]["passed_codes"] == ["000001"]
+    assert snapshot["filter_result"]["attention_excluded_codes"] == ["000002"]

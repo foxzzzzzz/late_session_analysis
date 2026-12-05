@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 from pathlib import Path
 
+from screening.attention_filter import AttentionFilterConfig
+
 logger = logging.getLogger(__name__)
 
 
@@ -172,6 +174,28 @@ class SystemConfig:
     schedule_enabled: bool = False
     schedule_time: str = "14:35"
 
+    # === S1 注意力排除实验 ===
+    attn_exclude_enabled: bool = False
+    attn_exclude_mode: str = "percentile"
+    attn_exclude_quantile: float = 0.20
+    attn_exclude_use_turnover: bool = True
+    attn_exclude_use_vol_ratio: bool = True
+    attn_exclude_max_turnover_rate: float = 0.0
+    attn_exclude_max_vol_ratio: float = 0.0
+    attn_exclude_min_pool: int = 10
+
+    def get_attention_filter_config(self) -> AttentionFilterConfig:
+        return AttentionFilterConfig(
+            enabled=self.attn_exclude_enabled,
+            mode=self.attn_exclude_mode,
+            quantile=self.attn_exclude_quantile,
+            use_turnover_rate=self.attn_exclude_use_turnover,
+            use_vol_ratio=self.attn_exclude_use_vol_ratio,
+            max_turnover_rate=self.attn_exclude_max_turnover_rate,
+            max_vol_ratio=self.attn_exclude_max_vol_ratio,
+            min_pool_size=self.attn_exclude_min_pool,
+        )
+
     def __post_init__(self):
         self._init_regime_overrides()
         self._load_from_env()
@@ -217,6 +241,31 @@ class SystemConfig:
         self.l1_min_turnover_rate = float(os.getenv("L1_MIN_TURNOVER_RATE", str(self.l1_min_turnover_rate)))
         self.l1_min_price = float(os.getenv("L1_MIN_PRICE", str(self.l1_min_price)))
         self.l1_max_price = float(os.getenv("L1_MAX_PRICE", str(self.l1_max_price)))
+
+        self.attn_exclude_enabled = os.getenv(
+            "ATTN_EXCLUDE_ENABLED", str(self.attn_exclude_enabled)
+        ).lower() in ("true", "1", "yes")
+        self.attn_exclude_mode = os.getenv(
+            "ATTN_EXCLUDE_MODE", self.attn_exclude_mode
+        ).strip().lower()
+        self.attn_exclude_quantile = float(os.getenv(
+            "ATTN_EXCLUDE_QUANTILE", str(self.attn_exclude_quantile)
+        ))
+        self.attn_exclude_use_turnover = os.getenv(
+            "ATTN_EXCLUDE_USE_TURNOVER", str(self.attn_exclude_use_turnover)
+        ).lower() in ("true", "1", "yes")
+        self.attn_exclude_use_vol_ratio = os.getenv(
+            "ATTN_EXCLUDE_USE_VOL_RATIO", str(self.attn_exclude_use_vol_ratio)
+        ).lower() in ("true", "1", "yes")
+        self.attn_exclude_max_turnover_rate = float(os.getenv(
+            "ATTN_EXCLUDE_MAX_TURNOVER_RATE", str(self.attn_exclude_max_turnover_rate)
+        ))
+        self.attn_exclude_max_vol_ratio = float(os.getenv(
+            "ATTN_EXCLUDE_MAX_VOL_RATIO", str(self.attn_exclude_max_vol_ratio)
+        ))
+        self.attn_exclude_min_pool = int(os.getenv(
+            "ATTN_EXCLUDE_MIN_POOL", str(self.attn_exclude_min_pool)
+        ))
 
         self.l2_volume_ratio = float(os.getenv("L2_VOLUME_RATIO", str(self.l2_volume_ratio)))
         self.l2_last5min_vol_pct = float(os.getenv("L2_LAST5MIN_VOLUME_PCT", str(self.l2_last5min_vol_pct)))
