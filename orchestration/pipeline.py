@@ -9,7 +9,9 @@
 """
 import time
 import logging
-from datetime import datetime, timedelta
+from collections import Counter
+from threading import Thread
+from datetime import datetime, time as wall_time, timedelta
 from dataclasses import asdict, is_dataclass
 from typing import Optional
 
@@ -28,6 +30,7 @@ from data_provider.kline_provider import KlineProvider
 from data_provider.board_utils import get_limit_pct
 from data_provider.news_fetcher import NewsFetcher
 from screening.context import StockContext
+from screening.attention_filter import apply_attention_exclusion
 from screening.funnel import FunnelPipeline, FunnelConfig
 from screening.cache import StockMetricsCache
 from analysis.llm_client import LLMClient
@@ -35,6 +38,8 @@ from analysis.parallel_runner import ParallelLLMRunner
 from analysis.merger import merge_and_rank
 from report.renderer import render_report, save_report, md_to_image
 from orchestration.config import SystemConfig
+from orchestration.data_health import assess_s2_health, in_s2_window
+from screening.ranking_mode import rank_candidates
 from orchestration.stage_tracker import StageTracker
 
 logger = logging.getLogger(__name__)
@@ -138,6 +143,7 @@ class LateSessionPipeline:
                 evidence_loader=self._load_llm_evidence, batch_timeout=config.llm_batch_timeout)
         self.on_rules_ready = None
         self.sidecar_thread = None
+        self.results: dict = {}
 
     def _init_fetchers(self) -> DataFetcherManager:
         fetchers = []
@@ -209,6 +215,7 @@ class LateSessionPipeline:
         if stages is None:
             stages = [0, 1, 2, 3, 4]
 
+        self.results = {}
         self.tracker.start()
 
         # 预加载
@@ -265,26 +272,31 @@ class LateSessionPipeline:
                                 'position_20d': KlineProvider.compute_position_20d(df),
                             }
                     logger.info(f"日线指标计算完成: {len(self._daily_metrics)} 只")
+                self._mark_decision_timing("S0")
             else:
                 s0_codes = None
 
             # === S1: K线形态 + L1准入 ===
             if 1 in stages:
                 contexts = self._run_stage1(s0_codes)
+                self._mark_decision_timing("S1")
 
             # === S2: 尾盘异常 + 资金流向 ===
             if 2 in stages:
                 contexts = self._run_stage2(contexts)
+                self._mark_decision_timing("S2")
 
             # === S3: 均线静态验证 (单次) ===
             if 3 in stages:
                 l3_passed = self._run_stage3(contexts)
+                self._mark_decision_timing("S3")
             else:
                 l3_passed = list(contexts)
 
             # === S4: L4多轮评分 + LLM (每10秒循环, 14:55-14:58) ===
             if 4 in stages:
                 top30 = self._run_stage4(l3_passed)
+                self._mark_decision_timing("S4")
                 self.top30 = top30  # expose for web dashboard
                 if callable(self.on_rules_ready):
                     self.on_rules_ready(top30)
@@ -307,6 +319,15 @@ class LateSessionPipeline:
     # ============================================================
     # 数据获取与转换
     # ============================================================
+
+    def _mark_decision_timing(self, stage):
+        now = datetime.now()
+        deadline = wall_time.fromisoformat(self.config.decision_deadline)
+        timing = self.results.setdefault("timing", {"too_late_to_trade": False, "late_stages": {}})
+        if now.time() > deadline and stage not in timing["late_stages"]:
+            timing["too_late_to_trade"] = True
+            timing["late_stages"][stage] = now.isoformat(timespec="seconds")
+            logger.warning("%s completed after decision deadline %s", stage, deadline)
 
     @staticmethod
     def _json_safe(value):
@@ -333,6 +354,7 @@ class LateSessionPipeline:
             "limit_down", "sector", "market_cap", "pe_ttm", "pb", "vol_ratio",
             "amplitude", "bid_vol", "ask_vol", "late_price_change",
             "late_volume_ratio", "last_5min_volume_pct", "price_at_1430",
+            "last_bar_volume", "last_bar_volume_pct", "is_st", "is_suspended",
             "intraday_high", "broke_high", "big_order_net", "big_order_ratio",
             "active_buy_ratio", "late_active_buy_ratio", "anomaly_type",
             "l1_passed", "kline_passed", "l2_passed", "l3_passed",
@@ -340,6 +362,13 @@ class LateSessionPipeline:
         ]
         data = {name: getattr(ctx, name, None) for name in fields}
         data["data_quality_flags"] = dict(getattr(ctx, "data_quality_flags", {}) or {})
+        # 默认 False/0 不能代表 S2 已核验风险。
+        data["has_bad_news"] = True if getattr(ctx, "has_bad_news", False) else None
+        data["is_unlock_date"] = True if getattr(ctx, "is_unlock_date", False) else None
+        streak = getattr(ctx, "consecutive_limit_ups", 0)
+        data["consecutive_limit_ups"] = streak if streak or data["data_quality_flags"].get(
+            "consecutive_limit_ups_calculated"
+        ) else None
         return LateSessionPipeline._json_safe(data)
 
     def _write_stage_snapshot(
@@ -352,6 +381,8 @@ class LateSessionPipeline:
         passed_contexts: list[StockContext] | None = None,
         filter_extra: dict | None = None,
         decision_time: str = "",
+        quality_extra: dict | None = None,
+        fetched_at: str | None = None,
     ):
         if not self._snapshot_store:
             return
@@ -370,6 +401,8 @@ class LateSessionPipeline:
                 "data_source": self.fetcher_mgr.get_active_name() if self.fetcher_mgr else "none",
                 "capital_data_date": self.capital_data_date,
             }
+            if quality_extra:
+                data_quality.update(quality_extra)
             self._snapshot_store.write_stage_snapshot(
                 trading_date=datetime.now().strftime("%Y%m%d"),
                 stage=stage,
@@ -381,6 +414,7 @@ class LateSessionPipeline:
                 filter_result=self._json_safe(filter_result),
                 data_quality=self._json_safe(data_quality),
                 decision_time=decision_time,
+                fetched_at=fetched_at,
             )
         except Exception as e:
             logger.warning(f"Live snapshot write failed ({stage} round {iteration}): {e}")
@@ -476,6 +510,8 @@ class LateSessionPipeline:
                 ctx.morning_volume = fm['morning_volume']
                 ctx.afternoon_volume = fm['afternoon_volume']
                 ctx.last_5min_volume = fm['last_5min_volume']
+                ctx.last_bar_volume = fm.get('last_bar_volume', 0.0)
+                ctx.last_bar_volume_pct = fm.get('last_bar_volume_pct', 0.0)
                 ctx.broke_high = fm['broke_high']
                 ctx.intraday_high = fm['intraday_high']
                 ctx.data_quality_flags['5min_kline'] = True
@@ -516,6 +552,7 @@ class LateSessionPipeline:
                             else:
                                 break
                     ctx.consecutive_limit_ups = count
+                    ctx.data_quality_flags['consecutive_limit_ups_calculated'] = True
 
             # === 近5日收阳率 ===
             if ctx.code in self._daily_cache:
@@ -743,12 +780,27 @@ class LateSessionPipeline:
             logger.info(f"S1 K线形态通过: {len(contexts)} 只")
             self._log_low_count(contexts, "S1 K线形态")
 
+        snapshot_contexts = contexts
+        filter_extra = None
+        if self.config.attn_exclude_enabled:
+            contexts = apply_attention_exclusion(contexts, self.config.get_attention_filter_config())
+            retained_ids = {id(ctx) for ctx in contexts}
+            excluded = [ctx for ctx in snapshot_contexts if id(ctx) not in retained_ids]
+            reasons = Counter(
+                reason
+                for ctx in excluded
+                for reason in ctx.data_quality_flags["attention_excluded"].split(",")
+            )
+            logger.info("S1 注意力排除: %d 只, 原因分布: %s", len(excluded), dict(reasons))
+            filter_extra = {"attention_excluded_codes": [ctx.code for ctx in excluded]}
+
         self._write_stage_snapshot(
             stage="S1",
             iteration=1,
-            contexts=contexts,
-            input_codes=s0_codes or [c.code for c in contexts],
+            contexts=snapshot_contexts,
+            input_codes=s0_codes or [c.code for c in snapshot_contexts],
             passed_contexts=contexts,
+            filter_extra=filter_extra,
         )
 
         self.tracker.stage_end("S1_K线扫描", len(contexts))
@@ -778,6 +830,15 @@ class LateSessionPipeline:
             return df.iloc[:-1]
         return df
 
+    def _compute_late_metrics(self, df):
+        legacy_bars = self._strip_incomplete_5min_bar(df)
+        if legacy_bars.empty:
+            return None
+        # HTTP 源已按结束时间保留完成 bar，旧裁剪有时会再丢掉最后一根。
+        if df.attrs.get("source") == "sina_http" and len(legacy_bars) < len(df):
+            return KlineProvider.compute_late_metrics(legacy_bars, completed_bars=df)
+        return KlineProvider.compute_late_metrics(legacy_bars)
+
     # ============================================================
     # S2: 尾盘异常 + 资金流向 (每1分钟循环, 14:50-14:55)
     # ============================================================
@@ -790,12 +851,34 @@ class LateSessionPipeline:
         iteration = 0
         codes = [c.code for c in contexts]
         last_round = self.test_mode
+        health_cfg = self.config.get_data_health_config()
+        ranking_cfg = self.config.get_ranking_config()
+        index_history = {}
+        if ranking_cfg.enabled and ranking_cfg.market_switch and not self.test_mode and codes:
+            decision_date = datetime.now().strftime("%Y%m%d")
 
+            def load_market_history():
+                try:
+                    from data_provider.http_kline import fetch_zz1000_overnight
+                    index_history.update(fetch_zz1000_overnight(ranking_cfg.market_lookback, decision_date))
+                except Exception:
+                    logger.warning("RANK 中证1000历史获取失败", exc_info=True)
+
+            # 与 S2 并行预取，影子任务结束时只读已返回的数据。
+            try:
+                Thread(target=load_market_history, daemon=True).start()
+            except RuntimeError:
+                logger.warning("RANK 中证1000预取未启动", exc_info=True)
+
+        ran_in_window = False
+        window_start = wall_time.fromisoformat(self.config.s2_window_start)
         while True:
             iteration += 1
+            started = datetime.now()
+            warmup = started.time() < window_start
 
             if iteration > 1:
-                last_round = not self._time_window_active(self.config.s2_window_end)
+                last_round = not warmup and not self._time_window_active(self.config.s2_window_end)
 
             if last_round:
                 logger.info(f"S2 第{iteration}轮扫描 (最终轮)...")
@@ -805,15 +888,17 @@ class LateSessionPipeline:
             # 刷新量价数据
             contexts = self._fetch_and_convert(codes)
 
+            fresh_metrics = {}
             # 5分钟K线尾盘指标 — 每轮刷新 (14:30后新bar持续生成, 指标随时间变化)
             if self._kline_provider and codes:
                 logger.info(f"刷新 {len(codes)} 只5分钟K线...")
                 min5_cache = self._kline_provider.load_5min_batch(codes, bars=48)
                 for code, df in min5_cache.items():
                     if not df.empty:
-                        df = self._strip_incomplete_5min_bar(df)
-                        if not df.empty:
-                            self._5min_metrics[code] = KlineProvider.compute_late_metrics(df)
+                        metrics = self._compute_late_metrics(df)
+                        if metrics is not None:
+                            fresh_metrics[code] = metrics
+                self._5min_metrics.update(fresh_metrics)
                 logger.info(f"5分钟线指标计算完成: {len(self._5min_metrics)} 只")
 
             # 一次性应用所有富化数据 (日线 + 5分钟尾盘指标 + 板块 + 题材)
@@ -862,6 +947,20 @@ class LateSessionPipeline:
 
             self.funnel.stats['l2_count'] = len(contexts)
 
+            observed = datetime.now().replace(microsecond=0)
+            try:
+                ran_in_window = ran_in_window or in_s2_window(observed.time(), health_cfg)
+                health = assess_s2_health(
+                    [fresh_metrics.get(ctx.code, {}) for ctx in l2_candidates],
+                    rounds=iteration,
+                    in_window=ran_in_window,
+                    final_time=observed.time(),
+                    expected_count=len(codes),
+                    cfg=health_cfg,
+                )
+            except Exception as exc:
+                logger.warning("S2 health assessment failed", exc_info=True)
+                health = {"status": "error", "error": str(exc)}
             self._write_stage_snapshot(
                 stage="S2",
                 iteration=iteration,
@@ -869,6 +968,8 @@ class LateSessionPipeline:
                 input_codes=codes,
                 passed_contexts=contexts,
                 filter_extra={"relaxed_capital": relaxed_capital},
+                quality_extra={"data_health": health},
+                fetched_at=observed.isoformat(timespec="seconds"),
                 decision_time=self.config.s2_window_end,
             )
 
@@ -878,18 +979,73 @@ class LateSessionPipeline:
             )
             self._log_low_count(contexts, "S2 L2异常")
 
-            if not contexts:
+            if not contexts and (self.test_mode or not warmup):
                 logger.info("S2 候选池清空，提前结束循环")
                 break
 
             if last_round:
                 break
 
+            if warmup:
+                now = datetime.now()
+                remaining = (datetime.combine(started.date(), window_start) - now).total_seconds()
+                if remaining > 0:
+                    time.sleep(min(loop_interval, remaining))
+                continue
+
             if not self._sleep_or_break(self.config.s2_window_end, loop_interval):
                 break
 
+        self.results["data_health"] = health
+        if health["status"] != "ok":
+            logger.warning("S2 数据健康 %s", health)
         self.tracker.stage_end("S2_尾盘异常", len(contexts))
+        self._mark_decision_timing("S2")
+        if ranking_cfg.enabled:
+            try:
+                if self.test_mode:
+                    self._run_ranking_shadow(l2_candidates, ranking_cfg, index_history, observed, iteration)
+                else:
+                    from orchestration.shadow_sampling import run_final_shadow
+                    rows = [self._context_snapshot(ctx) for ctx in l2_candidates]
+                    self.results["ranking_shadow"] = {"status": "pending", "picks": []}
+                    Thread(
+                        target=run_final_shadow,
+                        args=(rows, ranking_cfg, index_history, self.config, self._snapshot_store,
+                              self.results, health, observed.date(), iteration),
+                        daemon=True,
+                    ).start()
+            except Exception as exc:
+                logger.warning("RANK launch failed", exc_info=True)
+                self.results["ranking_shadow"] = {"status": "error", "error": str(exc), "picks": []}
         return contexts
+
+    def _run_ranking_shadow(self, candidates, cfg, index_history, observed, iteration):
+        try:
+            if self.results["data_health"]["status"] == "failed":
+                result = {"status": "data_failed", "picks": []}
+            else:
+                result = rank_candidates(
+                    [self._context_snapshot(ctx) for ctx in candidates], cfg,
+                    index_overnight_returns=index_history.copy(),
+                    decision_date=observed.strftime("%Y%m%d"),
+                )
+            self.results["ranking_shadow"] = result
+            picks = result["picks"]
+            if result.get("market") == "unavailable":
+                logger.warning("RANK 中证1000隔夜数据不足，本次按市场开关关闭计算")
+            logger.info("RANK 影子排序 %s %s", result["status"], picks)
+            by_code = {ctx.code: ctx for ctx in candidates}
+            self._write_stage_snapshot(
+                stage="RANK", iteration=iteration, contexts=candidates,
+                passed_contexts=[by_code[pick["code"]] for pick in picks],
+                filter_extra={"ranking_shadow": result},
+                quality_extra={"data_health": self.results["data_health"]},
+                decision_time=self.config.s2_window_end,
+            )
+        except Exception:
+            logger.warning("RANK 影子排序失败", exc_info=True)
+            self.results["ranking_shadow"] = {"status": "error", "picks": []}
 
     def _enrich_fund_flow(self, contexts: list[StockContext]):
         """资金流向富化 — 双源并发 + 字段合并 (S2每5分钟, S3首轮调用)
@@ -1162,9 +1318,9 @@ class LateSessionPipeline:
             min5_cache = self._kline_provider.load_5min_batch(codes, bars=48)
             for code, df in min5_cache.items():
                 if not df.empty:
-                    df = self._strip_incomplete_5min_bar(df)
-                    if not df.empty:
-                        self._5min_metrics[code] = KlineProvider.compute_late_metrics(df)
+                    metrics = self._compute_late_metrics(df)
+                    if metrics is not None:
+                        self._5min_metrics[code] = metrics
 
         # 资金流向 — 仅在S2未取到时首次拉取; S2已有则复用, 避免API限流后数据丢失
         prev_fund_flow = self._fund_flow_data.copy() if self._fund_flow_data else {}
@@ -1258,9 +1414,9 @@ class LateSessionPipeline:
                 min5_cache = self._kline_provider.load_5min_batch(codes, bars=48)
                 for code, df in min5_cache.items():
                     if not df.empty:
-                        df = self._strip_incomplete_5min_bar(df)
-                        if not df.empty:
-                            self._5min_metrics[code] = KlineProvider.compute_late_metrics(df)
+                        metrics = self._compute_late_metrics(df)
+                        if metrics is not None:
+                            self._5min_metrics[code] = metrics
 
             # Context富化 + 龙头效应
             self._enrich_contexts(l3_passed)

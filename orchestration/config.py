@@ -6,6 +6,10 @@ from dataclasses import dataclass, field
 from typing import Optional
 from pathlib import Path
 
+from screening.attention_filter import AttentionFilterConfig
+from screening.ranking_mode import RankingConfig
+from orchestration.data_health import DataHealthConfig
+
 logger = logging.getLogger(__name__)
 
 
@@ -123,6 +127,8 @@ class SystemConfig:
     rule_default_decision: str = '["skip","C"]'                               # 默认决策 [决策,置信度]
 
     # === Pipeline 时间窗口 ===
+    s2_window_start: str = "14:50"
+    decision_deadline: str = "14:56:30"
     s2_window_end: str = "14:55"   # S2 尾盘异常扫描截止
     s3_window_end: str = "14:57"   # S4 L4评分循环截止 (原S3循环已取消, S4复用此截止时间)
 
@@ -173,6 +179,88 @@ class SystemConfig:
     schedule_enabled: bool = False
     schedule_time: str = "14:35"
 
+    # === S1 注意力排除实验 ===
+    attn_exclude_enabled: bool = False
+    attn_exclude_mode: str = "percentile"
+    attn_exclude_quantile: float = 0.20
+    attn_exclude_use_turnover: bool = True
+    attn_exclude_use_vol_ratio: bool = True
+    attn_exclude_max_turnover_rate: float = 0.0
+    attn_exclude_max_vol_ratio: float = 0.0
+    attn_exclude_min_pool: int = 10
+
+    # === S2 数据健康及影子排序 ===
+    s2_health_window_start: str = "14:50"
+    s2_health_failed_coverage: float = 0.50
+    s2_health_degraded_coverage: float = 0.80
+    s2_health_min_rounds: int = 2
+    s2_health_completion_grace_seconds: int = 60
+    rank_final_time: str = "14:55:40"
+    rank_use_1min: bool = False
+    rank_post_close_enabled: bool = False
+    shadow_tracker_enabled: bool = False
+    shadow_commission_rate: float = 0.00025
+    shadow_min_commission: float = 5.0
+    shadow_stamp_duty_sell: float = 0.0005
+    shadow_transfer_fee: float = 0.00001
+    shadow_slippage_bps_buy: float = 5.0
+    shadow_slippage_bps_sell: float = 5.0
+    shadow_notional_per_stock: float = 20_000.0
+    rank_mode_enabled: bool = False
+    rank_top_k: int = 5
+    rank_w_tail: float = 1.0
+    rank_w_turnover: float = 1.0
+    rank_w_vol_ratio: float = 1.0
+    rank_market_switch: bool = False
+    rank_market_lookback: int = 5
+    rank_market_threshold: float = 0.0
+    late_window_strict: bool = False
+
+    def get_data_health_config(self) -> DataHealthConfig:
+        return DataHealthConfig(
+            failed_coverage=self.s2_health_failed_coverage,
+            degraded_coverage=self.s2_health_degraded_coverage,
+            min_rounds=self.s2_health_min_rounds,
+            window_start=self.s2_health_window_start,
+            window_end=self.s2_window_end,
+            completion_grace_seconds=self.s2_health_completion_grace_seconds,
+        )
+
+    def get_shadow_costs(self):
+        from dataclasses import fields, replace
+        from analysis.shadow_tracker import CostModel, PRESETS
+
+        default = CostModel(**{field.name: getattr(self, f"shadow_{field.name}")
+                               for field in fields(CostModel)})
+        low_cost = replace(PRESETS["low_cost"], stamp_duty_sell=default.stamp_duty_sell,
+                           transfer_fee=default.transfer_fee, notional_per_stock=default.notional_per_stock)
+        return {"default": default, "low_cost": low_cost}
+
+    def get_ranking_config(self) -> RankingConfig:
+        return RankingConfig(
+            enabled=self.rank_mode_enabled,
+            top_k=self.rank_top_k,
+            w_tail=self.rank_w_tail,
+            w_turnover=self.rank_w_turnover,
+            w_vol_ratio=self.rank_w_vol_ratio,
+            use_strict_tail=self.late_window_strict,
+            market_switch=self.rank_market_switch,
+            market_lookback=self.rank_market_lookback,
+            market_threshold=self.rank_market_threshold,
+        )
+
+    def get_attention_filter_config(self) -> AttentionFilterConfig:
+        return AttentionFilterConfig(
+            enabled=self.attn_exclude_enabled,
+            mode=self.attn_exclude_mode,
+            quantile=self.attn_exclude_quantile,
+            use_turnover_rate=self.attn_exclude_use_turnover,
+            use_vol_ratio=self.attn_exclude_use_vol_ratio,
+            max_turnover_rate=self.attn_exclude_max_turnover_rate,
+            max_vol_ratio=self.attn_exclude_max_vol_ratio,
+            min_pool_size=self.attn_exclude_min_pool,
+        )
+
     def __post_init__(self):
         self._init_regime_overrides()
         self._load_from_env()
@@ -218,6 +306,31 @@ class SystemConfig:
         self.l1_min_turnover_rate = float(os.getenv("L1_MIN_TURNOVER_RATE", str(self.l1_min_turnover_rate)))
         self.l1_min_price = float(os.getenv("L1_MIN_PRICE", str(self.l1_min_price)))
         self.l1_max_price = float(os.getenv("L1_MAX_PRICE", str(self.l1_max_price)))
+
+        self.attn_exclude_enabled = os.getenv(
+            "ATTN_EXCLUDE_ENABLED", str(self.attn_exclude_enabled)
+        ).lower() in ("true", "1", "yes")
+        self.attn_exclude_mode = os.getenv(
+            "ATTN_EXCLUDE_MODE", self.attn_exclude_mode
+        ).strip().lower()
+        self.attn_exclude_quantile = float(os.getenv(
+            "ATTN_EXCLUDE_QUANTILE", str(self.attn_exclude_quantile)
+        ))
+        self.attn_exclude_use_turnover = os.getenv(
+            "ATTN_EXCLUDE_USE_TURNOVER", str(self.attn_exclude_use_turnover)
+        ).lower() in ("true", "1", "yes")
+        self.attn_exclude_use_vol_ratio = os.getenv(
+            "ATTN_EXCLUDE_USE_VOL_RATIO", str(self.attn_exclude_use_vol_ratio)
+        ).lower() in ("true", "1", "yes")
+        self.attn_exclude_max_turnover_rate = float(os.getenv(
+            "ATTN_EXCLUDE_MAX_TURNOVER_RATE", str(self.attn_exclude_max_turnover_rate)
+        ))
+        self.attn_exclude_max_vol_ratio = float(os.getenv(
+            "ATTN_EXCLUDE_MAX_VOL_RATIO", str(self.attn_exclude_max_vol_ratio)
+        ))
+        self.attn_exclude_min_pool = int(os.getenv(
+            "ATTN_EXCLUDE_MIN_POOL", str(self.attn_exclude_min_pool)
+        ))
 
         self.l2_volume_ratio = float(os.getenv("L2_VOLUME_RATIO", str(self.l2_volume_ratio)))
         self.l2_last5min_vol_pct = float(os.getenv("L2_LAST5MIN_VOLUME_PCT", str(self.l2_last5min_vol_pct)))
@@ -330,6 +443,38 @@ class SystemConfig:
         # Pipeline time windows
         self.s2_window_end = os.getenv("S2_WINDOW_END", self.s2_window_end)
         self.s3_window_end = os.getenv("S3_WINDOW_END", self.s3_window_end)
+
+        for key, parse in (
+            ("s2_window_start", str),
+            ("decision_deadline", str),
+            ("rank_final_time", str),
+            ("shadow_commission_rate", float),
+            ("shadow_min_commission", float),
+            ("shadow_stamp_duty_sell", float),
+            ("shadow_transfer_fee", float),
+            ("shadow_slippage_bps_buy", float),
+            ("shadow_slippage_bps_sell", float),
+            ("shadow_notional_per_stock", float),
+            ("s2_health_window_start", str),
+            ("s2_health_failed_coverage", float),
+            ("s2_health_degraded_coverage", float),
+            ("s2_health_min_rounds", int),
+            ("s2_health_completion_grace_seconds", int),
+            ("rank_top_k", int),
+            ("rank_w_tail", float),
+            ("rank_w_turnover", float),
+            ("rank_w_vol_ratio", float),
+            ("rank_market_lookback", int),
+            ("rank_market_threshold", float),
+        ):
+            raw = os.getenv(key.upper())
+            if raw is not None:
+                setattr(self, key, parse(raw))
+        for key in ("rank_mode_enabled", "rank_market_switch", "late_window_strict",
+                    "rank_use_1min", "rank_post_close_enabled", "shadow_tracker_enabled"):
+            raw = os.getenv(key.upper())
+            if raw is not None:
+                setattr(self, key, raw.lower() in ("1", "true", "yes"))
 
         # 时间循环
         self.s1_loop_interval = int(os.getenv("S1_LOOP_INTERVAL", str(self.s1_loop_interval)))

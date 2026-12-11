@@ -48,8 +48,11 @@ class PipelineService:
                     counts = getattr(record, 'pipeline_stage_counts', None)
                     if counts is not None:
                         service._completed_stages = counts.copy()
+                        health = getattr(service._pipeline, "results", {}).get("data_health")
+                        if health is not None:
+                            service._completed_stages["data_health"] = health
                         if service.run_id is not None:
-                            save_pipeline_progress(service.run_id, counts,
+                            save_pipeline_progress(service.run_id, service._completed_stages,
                                                    getattr(service._pipeline, 'regime', None),
                                                    started_at=service._run_started_at)
                     if service._callback:
@@ -190,7 +193,9 @@ class PipelineService:
             self._emit("SYS", "ERROR", f"Pipeline failed: {e}")
             import traceback
             self._emit("SYS", "ERROR", traceback.format_exc()[-500:])
-            return {"regime": getattr(pipeline, "regime", "unknown"), "stages": self._completed_stages.copy(), "recommendations": [], "error": str(e)}
+            return {"regime": getattr(pipeline, "regime", "unknown"),
+                    "stages": self._completed_stages.copy(), "recommendations": [],
+                    "error": str(e), **getattr(pipeline, "results", {})}
 
         if self._published_results is None:
             self._publish_rules(getattr(pipeline, 'top30', []))
@@ -358,7 +363,8 @@ class PipelineService:
                    f"S2={stages.get('S2','?')} S3={stages.get('S3','?')} "
                    f"S4={stages.get('S4','?')})")
 
-        return {"regime": regime, "stages": stages, "recommendations": recommendations}
+        return {"regime": regime, "stages": stages, "recommendations": recommendations,
+                **getattr(pipeline, "results", {})}
 
 
 def is_current_result(run, results, service=None):
@@ -498,7 +504,12 @@ def save_pipeline_results(run_id: int, results: dict):
             return False
         run = db.session.get(PipelineRun, run_id, populate_existing=True)
         run.regime = results.get('regime', 'unknown')
-        run.stages_json = json.dumps(results.get('stages', {}), ensure_ascii=False)
+        stages = dict(results.get('stages', {}))
+        if 'timing' in results:
+            stages['timing'] = results['timing']
+        if 'data_health' in results:
+            stages['data_health'] = results['data_health']
+        run.stages_json = json.dumps(stages, ensure_ascii=False)
         run.status = 'completed'
         run.finished_at = run.finished_at or datetime.now()
         existing = {row.code for row in DailyRecommendation.query.filter_by(run_id=run_id).all()}
