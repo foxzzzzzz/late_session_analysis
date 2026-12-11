@@ -505,6 +505,8 @@ def save_pipeline_results(run_id: int, results: dict):
         run = db.session.get(PipelineRun, run_id, populate_existing=True)
         run.regime = results.get('regime', 'unknown')
         stages = dict(results.get('stages', {}))
+        if 'timing' in results:
+            stages['timing'] = results['timing']
         if 'data_health' in results:
             stages['data_health'] = results['data_health']
         run.stages_json = json.dumps(stages, ensure_ascii=False)

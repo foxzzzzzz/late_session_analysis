@@ -4,6 +4,8 @@
 - 5-min指标仅首轮加载 → 后续28轮复用过期数据 (fixed: 每轮都刷新)
 - 需要在非交易时段也能验证S2循环行为
 """
+from datetime import datetime, timedelta
+
 import pytest
 from unittest.mock import MagicMock, patch, call
 
@@ -41,7 +43,7 @@ def make_empty_ctx(code="000001"):
 
 
 @pytest.fixture
-def pipeline():
+def pipeline(monkeypatch):
     """构建测试用 Pipeline, mock 所有外部依赖"""
     config = SystemConfig(enable_capital_flow=False)
 
@@ -52,6 +54,10 @@ def pipeline():
                     with patch('orchestration.pipeline.get_concept_analyzer', return_value=MagicMock()):
                         p = LateSessionPipeline(config, test_mode=True)
 
+    clock = MagicMock()
+    clock.now.return_value = datetime(2026, 11, 27, 14, 51)
+    clock.combine = datetime.combine
+    monkeypatch.setattr("orchestration.pipeline.datetime", clock)
     p.tracker = MagicMock()
     p.funnel = MagicMock()
     p.funnel.config.l2 = L2Config(require_capital=False)
@@ -451,3 +457,73 @@ def test_http_already_completed_bar_is_used_for_strict_only(pipeline):
     assert metrics["last_5min_volume_pct"] == 100
     assert metrics["last_bar_volume"] == 300
     assert metrics["last_bar_volume_pct"] == 75
+
+def test_zero_pass_warmup_rescans_full_pool_until_window(pipeline, monkeypatch):
+    from orchestration import pipeline as module
+
+    pipeline.test_mode = False
+    pipeline.config.s2_loop_interval = 600
+    pipeline._kline_provider = None
+    now = datetime(2026, 11, 27, 14, 37)
+    module.datetime.now.side_effect = lambda: now
+    sleeps = []
+
+    def sleep(seconds):
+        nonlocal now
+        sleeps.append(seconds)
+        now += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(module.time, "sleep", sleep)
+    ctx = make_empty_ctx()
+    pipeline._fetch_and_convert = MagicMock(return_value=[ctx])
+    assert pipeline._run_stage2([ctx]) == []
+    assert sleeps == [600, 180]
+    assert pipeline._fetch_and_convert.call_args_list == [call([ctx.code])] * 3
+    assert now.time().isoformat() == "14:50:00"
+
+
+def test_health_failure_and_deadline_preserve_s2_result(pipeline, monkeypatch, caplog):
+    from orchestration import pipeline as module
+
+    module.datetime.now.return_value = datetime(2026, 11, 27, 14, 56, 31)
+    pipeline._kline_provider = None
+    ctx = make_ctx()
+    pipeline._fetch_and_convert = MagicMock(return_value=[ctx])
+    monkeypatch.setattr(module, "assess_s2_health", MagicMock(side_effect=RuntimeError("health failure")))
+
+    assert pipeline._run_stage2([ctx]) == [ctx]
+    assert pipeline._fetch_and_convert.call_count == 1
+    assert pipeline.results["data_health"] == {"status": "error", "error": "health failure"}
+    assert pipeline.results["timing"]["too_late_to_trade"] is True
+    assert pipeline.results["timing"]["late_stages"] == {"S2": "2026-11-27T14:56:31"}
+    assert "health assessment failed" in caplog.text
+    assert "after decision deadline" in caplog.text
+
+def test_live_rank_is_launched_in_background(pipeline, monkeypatch):
+    from orchestration import pipeline as module
+
+    pipeline.test_mode = False
+    pipeline.config.rank_mode_enabled = True
+    pipeline._kline_provider = None
+    pipeline._sleep_or_break = MagicMock(return_value=False)
+    pipeline.preloader.sector_performance = {}
+    pipeline.preloader.hot_concepts = {}
+    accepted = make_ctx()
+    pipeline._run_stage1 = MagicMock(return_value=[accepted])
+    pipeline._fetch_and_convert = MagicMock(return_value=[accepted])
+    pipeline._run_stage3 = MagicMock(return_value=[accepted])
+    pipeline._run_stage4 = MagicMock(return_value=[accepted])
+    pipeline._fetch_market_overview = MagicMock(return_value={})
+    pipeline._generate_report = MagicMock(return_value="report.md")
+    pipeline.on_rules_ready = MagicMock()
+    thread = MagicMock()
+    monkeypatch.setattr(module, "Thread", thread)
+
+    assert pipeline.run(stages=[1, 2, 3, 4]) == "report.md"
+    assert thread.call_args.kwargs["daemon"] is True
+    assert thread.call_args.kwargs["args"][0][0]["code"] == accepted.code
+    thread.return_value.start.assert_called_once()
+    thread.return_value.join.assert_not_called()
+    pipeline._run_stage3.assert_called_once_with([accepted])
+    pipeline.on_rules_ready.assert_called_once_with([accepted])
+    assert pipeline.results["ranking_shadow"]["status"] == "pending"

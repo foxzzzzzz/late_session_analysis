@@ -127,6 +127,8 @@ class SystemConfig:
     rule_default_decision: str = '["skip","C"]'                               # 默认决策 [决策,置信度]
 
     # === Pipeline 时间窗口 ===
+    s2_window_start: str = "14:50"
+    decision_deadline: str = "14:56:30"
     s2_window_end: str = "14:55"   # S2 尾盘异常扫描截止
     s3_window_end: str = "14:57"   # S4 L4评分循环截止 (原S3循环已取消, S4复用此截止时间)
 
@@ -192,6 +194,17 @@ class SystemConfig:
     s2_health_degraded_coverage: float = 0.80
     s2_health_min_rounds: int = 2
     s2_health_completion_grace_seconds: int = 60
+    rank_final_time: str = "14:55:40"
+    rank_use_1min: bool = False
+    rank_post_close_enabled: bool = False
+    shadow_tracker_enabled: bool = False
+    shadow_commission_rate: float = 0.00025
+    shadow_min_commission: float = 5.0
+    shadow_stamp_duty_sell: float = 0.0005
+    shadow_transfer_fee: float = 0.00001
+    shadow_slippage_bps_buy: float = 5.0
+    shadow_slippage_bps_sell: float = 5.0
+    shadow_notional_per_stock: float = 20_000.0
     rank_mode_enabled: bool = False
     rank_top_k: int = 5
     rank_w_tail: float = 1.0
@@ -211,6 +224,16 @@ class SystemConfig:
             window_end=self.s2_window_end,
             completion_grace_seconds=self.s2_health_completion_grace_seconds,
         )
+
+    def get_shadow_costs(self):
+        from dataclasses import fields, replace
+        from analysis.shadow_tracker import CostModel, PRESETS
+
+        default = CostModel(**{field.name: getattr(self, f"shadow_{field.name}")
+                               for field in fields(CostModel)})
+        low_cost = replace(PRESETS["low_cost"], stamp_duty_sell=default.stamp_duty_sell,
+                           transfer_fee=default.transfer_fee, notional_per_stock=default.notional_per_stock)
+        return {"default": default, "low_cost": low_cost}
 
     def get_ranking_config(self) -> RankingConfig:
         return RankingConfig(
@@ -418,6 +441,16 @@ class SystemConfig:
         self.s3_window_end = os.getenv("S3_WINDOW_END", self.s3_window_end)
 
         for key, parse in (
+            ("s2_window_start", str),
+            ("decision_deadline", str),
+            ("rank_final_time", str),
+            ("shadow_commission_rate", float),
+            ("shadow_min_commission", float),
+            ("shadow_stamp_duty_sell", float),
+            ("shadow_transfer_fee", float),
+            ("shadow_slippage_bps_buy", float),
+            ("shadow_slippage_bps_sell", float),
+            ("shadow_notional_per_stock", float),
             ("s2_health_window_start", str),
             ("s2_health_failed_coverage", float),
             ("s2_health_degraded_coverage", float),
@@ -433,7 +466,8 @@ class SystemConfig:
             raw = os.getenv(key.upper())
             if raw is not None:
                 setattr(self, key, parse(raw))
-        for key in ("rank_mode_enabled", "rank_market_switch", "late_window_strict"):
+        for key in ("rank_mode_enabled", "rank_market_switch", "late_window_strict",
+                    "rank_use_1min", "rank_post_close_enabled", "shadow_tracker_enabled"):
             raw = os.getenv(key.upper())
             if raw is not None:
                 setattr(self, key, raw.lower() in ("1", "true", "yes"))

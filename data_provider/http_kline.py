@@ -107,3 +107,8 @@ def fetch_zz1000_overnight(lookback, decision_date):
         if day.strftime("%Y%m%d") <= decision_date
     }
     return overnight_returns(bars, sorted(bars))
+
+
+def fetch_shadow_index_daily(code, bars):
+    symbol = {"IDX_ZZ1000": "sh000852", "IDX_HS300": "sh000300"}[code]
+    return _fetch(symbol, 240, bars)

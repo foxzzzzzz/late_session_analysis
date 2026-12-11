@@ -300,6 +300,14 @@ class KlineProvider:
             logger.info(f"5分钟线加载: {len(result)}/{len(codes)} 只")
         return result
 
+    def load_1min(self, code: str, bars: int = 240) -> pd.DataFrame | None:
+        """TDX 1-minute bars. The optional research path has no HTTP fallback."""
+        client = self.client
+        if client is None:
+            return None
+        df = client.bars(symbol=code, frequency=8, offset=bars)
+        return self._normalize_columns(df) if df is not None and not df.empty else None
+
     @staticmethod
     def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
         """标准化 mootdx DataFrame 列名，统一添加 turnover 列"""

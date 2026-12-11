@@ -11,7 +11,7 @@ import time
 import logging
 from collections import Counter
 from threading import Thread
-from datetime import datetime, timedelta
+from datetime import datetime, time as wall_time, timedelta
 from dataclasses import asdict, is_dataclass
 from typing import Optional
 
@@ -272,26 +272,31 @@ class LateSessionPipeline:
                                 'position_20d': KlineProvider.compute_position_20d(df),
                             }
                     logger.info(f"日线指标计算完成: {len(self._daily_metrics)} 只")
+                self._mark_decision_timing("S0")
             else:
                 s0_codes = None
 
             # === S1: K线形态 + L1准入 ===
             if 1 in stages:
                 contexts = self._run_stage1(s0_codes)
+                self._mark_decision_timing("S1")
 
             # === S2: 尾盘异常 + 资金流向 ===
             if 2 in stages:
                 contexts = self._run_stage2(contexts)
+                self._mark_decision_timing("S2")
 
             # === S3: 均线静态验证 (单次) ===
             if 3 in stages:
                 l3_passed = self._run_stage3(contexts)
+                self._mark_decision_timing("S3")
             else:
                 l3_passed = list(contexts)
 
             # === S4: L4多轮评分 + LLM (每10秒循环, 14:55-14:58) ===
             if 4 in stages:
                 top30 = self._run_stage4(l3_passed)
+                self._mark_decision_timing("S4")
                 self.top30 = top30  # expose for web dashboard
                 if callable(self.on_rules_ready):
                     self.on_rules_ready(top30)
@@ -314,6 +319,15 @@ class LateSessionPipeline:
     # ============================================================
     # 数据获取与转换
     # ============================================================
+
+    def _mark_decision_timing(self, stage):
+        now = datetime.now()
+        deadline = wall_time.fromisoformat(self.config.decision_deadline)
+        timing = self.results.setdefault("timing", {"too_late_to_trade": False, "late_stages": {}})
+        if now.time() > deadline and stage not in timing["late_stages"]:
+            timing["too_late_to_trade"] = True
+            timing["late_stages"][stage] = now.isoformat(timespec="seconds")
+            logger.warning("%s completed after decision deadline %s", stage, deadline)
 
     @staticmethod
     def _json_safe(value):
@@ -855,11 +869,14 @@ class LateSessionPipeline:
                 logger.warning("RANK 中证1000预取未启动", exc_info=True)
 
         ran_in_window = False
+        window_start = wall_time.fromisoformat(self.config.s2_window_start)
         while True:
             iteration += 1
+            started = datetime.now()
+            warmup = started.time() < window_start
 
             if iteration > 1:
-                last_round = not self._time_window_active(self.config.s2_window_end)
+                last_round = not warmup and not self._time_window_active(self.config.s2_window_end)
 
             if last_round:
                 logger.info(f"S2 第{iteration}轮扫描 (最终轮)...")
@@ -929,15 +946,19 @@ class LateSessionPipeline:
             self.funnel.stats['l2_count'] = len(contexts)
 
             observed = datetime.now().replace(microsecond=0)
-            ran_in_window = ran_in_window or in_s2_window(observed.time(), health_cfg)
-            health = assess_s2_health(
-                [fresh_metrics.get(ctx.code, {}) for ctx in l2_candidates],
-                rounds=iteration,
-                in_window=ran_in_window,
-                final_time=observed.time(),
-                expected_count=len(codes),
-                cfg=health_cfg,
-            )
+            try:
+                ran_in_window = ran_in_window or in_s2_window(observed.time(), health_cfg)
+                health = assess_s2_health(
+                    [fresh_metrics.get(ctx.code, {}) for ctx in l2_candidates],
+                    rounds=iteration,
+                    in_window=ran_in_window,
+                    final_time=observed.time(),
+                    expected_count=len(codes),
+                    cfg=health_cfg,
+                )
+            except Exception as exc:
+                logger.warning("S2 health assessment failed", exc_info=True)
+                health = {"status": "error", "error": str(exc)}
             self._write_stage_snapshot(
                 stage="S2",
                 iteration=iteration,
@@ -956,12 +977,19 @@ class LateSessionPipeline:
             )
             self._log_low_count(contexts, "S2 L2异常")
 
-            if not contexts:
+            if not contexts and (self.test_mode or not warmup):
                 logger.info("S2 候选池清空，提前结束循环")
                 break
 
             if last_round:
                 break
+
+            if warmup:
+                now = datetime.now()
+                remaining = (datetime.combine(started.date(), window_start) - now).total_seconds()
+                if remaining > 0:
+                    time.sleep(min(loop_interval, remaining))
+                continue
 
             if not self._sleep_or_break(self.config.s2_window_end, loop_interval):
                 break
@@ -970,8 +998,24 @@ class LateSessionPipeline:
         if health["status"] != "ok":
             logger.warning("S2 数据健康 %s", health)
         self.tracker.stage_end("S2_尾盘异常", len(contexts))
+        self._mark_decision_timing("S2")
         if ranking_cfg.enabled:
-            self._run_ranking_shadow(l2_candidates, ranking_cfg, index_history, observed, iteration)
+            try:
+                if self.test_mode:
+                    self._run_ranking_shadow(l2_candidates, ranking_cfg, index_history, observed, iteration)
+                else:
+                    from orchestration.shadow_sampling import run_final_shadow
+                    rows = [self._context_snapshot(ctx) for ctx in l2_candidates]
+                    self.results["ranking_shadow"] = {"status": "pending", "picks": []}
+                    Thread(
+                        target=run_final_shadow,
+                        args=(rows, ranking_cfg, index_history, self.config, self._snapshot_store,
+                              self.results, health, observed.date(), iteration),
+                        daemon=True,
+                    ).start()
+            except Exception as exc:
+                logger.warning("RANK launch failed", exc_info=True)
+                self.results["ranking_shadow"] = {"status": "error", "error": str(exc), "picks": []}
         return contexts
 
     def _run_ranking_shadow(self, candidates, cfg, index_history, observed, iteration):

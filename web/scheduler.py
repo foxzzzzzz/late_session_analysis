@@ -96,6 +96,38 @@ def _execute_scheduled_pipeline(app: Flask) -> None:
                 pass
 
 
+def _run_shadow_job(app, *, post_close):
+    try:
+        from pathlib import Path
+        from zoneinfo import ZoneInfo
+        from data_provider.snapshot_store import SnapshotStore
+        from orchestration.config import SystemConfig
+        from web.models import SystemConfig as DbConfig
+
+        with app.app_context():
+            config = SystemConfig()
+            now = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+            day = now.strftime("%Y%m%d")
+            configured_root = (DbConfig.query.filter_by(key="live.live_snapshot_dir").first()
+                               or DbConfig.query.filter_by(key="live_snapshot_dir").first())
+            root = configured_root.value if configured_root else config.live_snapshot_dir
+            store = SnapshotStore(root)
+            if post_close:
+                from orchestration.shadow_sampling import record_post_close
+                result = record_post_close(store, now)
+            else:
+                from analysis.shadow_tracker import LivePriceSource
+                from tools.shadow_tracker import write_report
+                report = write_report(root, LivePriceSource(), Path("reports/shadow") / day,
+                                      day, costs=config.get_shadow_costs())
+                result = {"status": "ok", "report": str(report)}
+    except Exception as exc:
+        app.logger.warning("Shadow job failed (post_close=%s)", post_close, exc_info=True)
+        result = {"status": "error", "error": str(exc)}
+    app.config["RANK_POST_STATUS" if post_close else "SHADOW_TRACKER_STATUS"] = result
+    return result
+
+
 def init_scheduler(app: Flask) -> None:
     """Set up APScheduler for daily auto-execution on trading days.
 
@@ -209,6 +241,20 @@ def init_scheduler(app: Flask) -> None:
         name="Intraday Price Refresh (every 30 min)",
         replace_existing=True,
     )
+
+    from orchestration.config import SystemConfig
+
+    config = SystemConfig()
+    for enabled, job, hour, minute, post_close in (
+        (config.rank_post_close_enabled, "rank_post_close", 15, 5, True),
+        (config.shadow_tracker_enabled, "shadow_tracker", 16, 10, False),
+    ):
+        if enabled:
+            scheduler.add_job(
+                _run_shadow_job, "cron", args=[app], kwargs={"post_close": post_close},
+                day_of_week="mon-fri", hour=hour, minute=minute, timezone="Asia/Shanghai",
+                id=job, max_instances=1, misfire_grace_time=300, replace_existing=True,
+            )
 
     scheduler.start()
     app.config["SCHEDULER_ACTIVE"] = True
