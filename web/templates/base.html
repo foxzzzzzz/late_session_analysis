@@ -8,83 +8,87 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <!-- Navigation -->
     <nav class="navbar navbar-expand-lg navbar-dark sticky-top">
-        <div class="container-fluid px-3">
-            <a class="navbar-brand fw-bold" href="/">
-                <i class="bi bi-graph-up-arrow me-2"></i>尾盘分析
+        <div class="app-container d-flex flex-wrap align-items-center justify-content-between">
+            <a class="navbar-brand" href="/">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="2" y="13" width="4" height="8" rx="1" fill="#7c899e"/>
+                        <rect x="9" y="9" width="4" height="12" rx="1" fill="#a8b3c6"/>
+                        <rect x="16" y="4" width="4" height="17" rx="1" fill="#e0a83b"/>
+                        <path d="M3 10L10 6L18 3" stroke="#e0a83b" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </span>
+                <span>尾盘分析</span>
             </a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="切换导航">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav me-auto">
                     <li class="nav-item">
                         <a class="nav-link {% if request.path == '/' %}active{% endif %}" href="/">
-                            <i class="bi bi-speedometer2 me-1"></i>仪表盘
+                            <i class="bi bi-speedometer2"></i><span>仪表盘</span>
                         </a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {% if request.path.startswith('/config') %}active{% endif %}" href="/config">
-                            <i class="bi bi-sliders me-1"></i>阈值配置
+                            <i class="bi bi-sliders"></i><span>阈值配置</span>
                         </a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {% if request.path.startswith('/pipeline') %}active{% endif %}" href="/pipeline">
-                            <i class="bi bi-play-circle me-1"></i>管线执行
+                            <i class="bi bi-play-circle"></i><span>管线执行</span>
                         </a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {% if request.path.startswith('/recommendations') %}active{% endif %}" href="/recommendations">
-                            <i class="bi bi-star me-1"></i>推荐追踪
+                            <i class="bi bi-star"></i><span>推荐追踪</span>
                         </a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {% if request.path.startswith('/simulation') %}active{% endif %}" href="/simulation">
-                            <i class="bi bi-wallet2 me-1"></i>模拟交易
+                            <i class="bi bi-wallet2"></i><span>模拟交易</span>
                         </a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {% if request.path.startswith('/backtest') %}active{% endif %}" href="/backtest">
-                            <i class="bi bi-clock-history me-1"></i>回测
+                            <i class="bi bi-clock-history"></i><span>回测</span>
                         </a>
                     </li>
                 </ul>
                 <span class="navbar-text" id="server-time">
-                    <i class="bi bi-clock me-1"></i><span id="clock">--</span>
+                    <i class="bi bi-clock"></i><span id="clock">--</span>
                 </span>
             </div>
         </div>
     </nav>
 
-    <!-- Flash messages -->
     {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
-    <div class="container-fluid px-3 mt-2">
+    <div class="app-container mt-3">
         {% for category, message in messages %}
         <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
             {{ message }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="关闭"></button>
         </div>
         {% endfor %}
     </div>
     {% endif %}
     {% endwith %}
 
-    <!-- Main content -->
-    <main class="container-fluid px-3 py-3">
+    <main class="app-container app-main">
         {% block content %}{% endblock %}
     </main>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        // Server clock
         function updateClock() {
             const now = new Date();
             document.getElementById('clock').textContent = now.toLocaleString('zh-CN', {

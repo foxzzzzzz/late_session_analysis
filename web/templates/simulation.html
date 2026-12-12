@@ -1,62 +1,60 @@
 {% extends "base.html" %}
-{% block title %}模拟交易 — 尾盘分析系统{% endblock %}
+{% block title %}模拟交易 · 尾盘分析系统{% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <h1><i class="bi bi-wallet2 me-2"></i>模拟交易</h1>
-    <div class="d-flex gap-2 align-items-center">
-        <div class="text-muted" style="font-size:0.8rem;">
-            规则: buy/strong_buy 自动 | 止损 ±5% | 止盈 +5%
-        </div>
+    <h1>模拟交易</h1>
+    <div class="page-header-actions">
+        <span class="card-header-meta me-2">规则: buy/strong_buy 自动建仓 · 止盈 +5% · 止损 -5%</span>
         <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addTradeModal">
-            <i class="bi bi-plus-lg me-1"></i>手动添加
+            <i class="bi bi-plus-lg"></i>手动添加
         </button>
-        <button class="btn btn-outline-light btn-sm" onclick="manualRefresh()">
-            <i class="bi bi-arrow-clockwise me-1"></i>刷新价格
+        <button class="btn btn-outline-light btn-sm" onclick="manualRefresh(event)">
+            <i class="bi bi-arrow-clockwise"></i>刷新价格
         </button>
     </div>
 </div>
 
 <!-- Add Trade Modal -->
-<div class="modal fade" id="addTradeModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary">
-                <h5 class="modal-title">手动添加交易</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+<div class="modal fade" id="addTradeModal" tabindex="-1" aria-labelledby="addTradeModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="addTradeModalLabel">手动添加交易</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <div class="modal-body">
                 <form id="add-trade-form" onsubmit="addManualTrade(event)">
                     <div class="mb-3">
-                        <label class="form-label">股票代码 *</label>
+                        <label class="form-label" for="add-code">股票代码 *</label>
                         <input type="text" class="form-control" id="add-code" placeholder="000001" required>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">股票名称</label>
+                        <label class="form-label" for="add-name">股票名称</label>
                         <input type="text" class="form-control" id="add-name" placeholder="平安银行">
                     </div>
-                    <div class="row g-2 mb-3">
+                    <div class="row g-3 mb-3">
                         <div class="col-6">
-                            <label class="form-label">入场价 *</label>
-                            <input type="number" step="0.01" class="form-control" id="add-price" placeholder="12.50" required>
+                            <label class="form-label" for="add-price">入场价 *</label>
+                            <input type="number" step="0.01" class="form-control num" id="add-price" placeholder="12.50" required>
                         </div>
                         <div class="col-6">
-                            <label class="form-label">金额 (¥)</label>
-                            <input type="number" step="100" class="form-control" id="add-notional" value="10000">
+                            <label class="form-label" for="add-notional">金额 (¥)</label>
+                            <input type="number" step="100" class="form-control num" id="add-notional" value="10000">
                         </div>
                     </div>
-                    <div class="row g-2 mb-3">
+                    <div class="row g-3 mb-4">
                         <div class="col-6">
-                            <label class="form-label">止盈 %</label>
-                            <input type="number" step="0.1" class="form-control" id="add-take-profit" value="5.0">
+                            <label class="form-label" for="add-take-profit">止盈 %</label>
+                            <input type="number" step="0.1" class="form-control num" id="add-take-profit" value="5.0">
                         </div>
                         <div class="col-6">
-                            <label class="form-label">止损 %</label>
-                            <input type="number" step="0.1" class="form-control" id="add-stop-loss" value="-5.0">
+                            <label class="form-label" for="add-stop-loss">止损 %</label>
+                            <input type="number" step="0.1" class="form-control num" id="add-stop-loss" value="-5.0">
                         </div>
                     </div>
                     <button type="submit" class="btn btn-primary w-100" id="add-submit-btn">
-                        <i class="bi bi-check-lg me-1"></i>添加
+                        <i class="bi bi-check-lg"></i>确认添加
                     </button>
                 </form>
             </div>
@@ -65,73 +63,64 @@
 </div>
 
 <!-- Portfolio Summary -->
-<div class="row g-3 mb-4">
-    <div class="col-6 col-md-3 col-lg-2">
-        <div class="stat-card primary">
-            <div class="stat-label">总投入</div>
-            <div class="stat-value" style="font-size:1rem;">¥{{ '{:,.0f}'.format(stats.total_invested) }}</div>
+<div class="kpi-grid-6 mb-4">
+    <div class="stat-card primary">
+        <div class="stat-label">总投入</div>
+        <div class="stat-value is-compact">¥{{ '{:,.0f}'.format(stats.total_invested) }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">持仓市值</div>
+        <div class="stat-value is-compact">¥{{ '{:,.0f}'.format(stats.open_value) }}</div>
+    </div>
+    <div class="stat-card {{ 'danger' if stats.realized_pnl > 0 else 'success' if stats.realized_pnl < 0 else '' }}">
+        <div class="stat-label">已实现盈亏</div>
+        <div class="stat-value is-compact {{ 'pnl-up' if stats.realized_pnl > 0 else 'pnl-down' if stats.realized_pnl < 0 else '' }}">
+            {{ '+' if stats.realized_pnl > 0 else '' }}¥{{ '{:,.0f}'.format(stats.realized_pnl) }}
         </div>
     </div>
-    <div class="col-6 col-md-3 col-lg-2">
-        <div class="stat-card">
-            <div class="stat-label">持仓市值</div>
-            <div class="stat-value" style="font-size:1rem;">¥{{ '{:,.0f}'.format(stats.open_value) }}</div>
+    <div class="stat-card {{ 'danger' if stats.unrealized_pnl > 0 else 'success' if stats.unrealized_pnl < 0 else '' }}">
+        <div class="stat-label">未实现盈亏</div>
+        <div class="stat-value is-compact {{ 'pnl-up' if stats.unrealized_pnl > 0 else 'pnl-down' if stats.unrealized_pnl < 0 else '' }}">
+            {{ '+' if stats.unrealized_pnl > 0 else '' }}¥{{ '{:,.0f}'.format(stats.unrealized_pnl) }}
         </div>
     </div>
-    <div class="col-6 col-md-3 col-lg-2">
-        <div class="stat-card {{ 'danger' if stats.realized_pnl > 0 else 'success' }}">
-            <div class="stat-label">已实现盈亏</div>
-            <div class="stat-value {{ 'pnl-up' if stats.realized_pnl > 0 else 'pnl-down' if stats.realized_pnl < 0 else '' }}" style="font-size:1.1rem;">
-                {{ '+' if stats.realized_pnl > 0 else '' }}¥{{ '{:,.0f}'.format(stats.realized_pnl) }}
-            </div>
+    <div class="stat-card {{ 'danger' if stats.total_pnl > 0 else 'success' if stats.total_pnl < 0 else '' }}">
+        <div class="stat-label">总盈亏</div>
+        <div class="stat-value is-compact {{ 'pnl-up' if stats.total_pnl > 0 else 'pnl-down' if stats.total_pnl < 0 else '' }}">
+            {{ '+' if stats.total_pnl > 0 else '' }}¥{{ '{:,.0f}'.format(stats.total_pnl) }}
+        </div>
+        <div class="stat-sub {{ 'pnl-up' if stats.total_return_pct > 0 else 'pnl-down' if stats.total_return_pct < 0 else '' }}">
+            {{ '+' if stats.total_return_pct > 0 else '' }}{{ stats.total_return_pct }}%
         </div>
     </div>
-    <div class="col-6 col-md-3 col-lg-2">
-        <div class="stat-card {{ 'danger' if stats.unrealized_pnl > 0 else 'success' }}">
-            <div class="stat-label">未实现盈亏</div>
-            <div class="stat-value {{ 'pnl-up' if stats.unrealized_pnl > 0 else 'pnl-down' if stats.unrealized_pnl < 0 else '' }}" style="font-size:1.1rem;">
-                {{ '+' if stats.unrealized_pnl > 0 else '' }}¥{{ '{:,.0f}'.format(stats.unrealized_pnl) }}
-            </div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-lg-2">
-        <div class="stat-card {{ 'danger' if stats.total_pnl > 0 else 'success' }}">
-            <div class="stat-label">总盈亏</div>
-            <div class="stat-value {{ 'pnl-up' if stats.total_pnl > 0 else 'pnl-down' if stats.total_pnl < 0 else '' }}">
-                {{ '+' if stats.total_pnl > 0 else '' }}¥{{ '{:,.0f}'.format(stats.total_pnl) }}
-            </div>
-            <div class="stat-sub {{ 'pnl-up' if stats.total_return_pct > 0 else 'pnl-down' if stats.total_return_pct < 0 else '' }}">
-                {{ '+' if stats.total_return_pct > 0 else '' }}{{ stats.total_return_pct }}%
-            </div>
-        </div>
-    </div>
-    <div class="col-6 col-md-3 col-lg-2">
-        <div class="stat-card success">
-            <div class="stat-label">胜率</div>
-            <div class="stat-value">{{ stats.win_rate }}%</div>
-            <div class="stat-sub">{{ stats.closed_count }} 笔已平仓</div>
-        </div>
+    <div class="stat-card accent">
+        <div class="stat-label">胜率</div>
+        <div class="stat-value is-compact">{{ stats.win_rate }}%</div>
+        <div class="stat-sub">{{ stats.closed_count }} 笔已平仓</div>
     </div>
 </div>
 
 <!-- Open Positions -->
-<div class="section-title">持仓 ({{ stats.open_count }})</div>
-<div class="card mb-3">
+<div class="section-title">
+    <span>当前持仓</span>
+    <span class="card-header-meta">{{ stats.open_count }} 笔</span>
+</div>
+<div class="card mb-4">
     <div class="card-body p-0">
         {% if open_trades %}
         <div class="table-responsive">
-            <table class="table table-striped mb-0">
+            <table class="table table-striped">
                 <thead>
                     <tr>
                         <th>代码</th>
                         <th>名称</th>
-                        <th>入场日</th>
-                        <th>入场价</th>
-                        <th>当前价</th>
-                        <th>盈亏%</th>
-                        <th>止盈/止损</th>
-                        <th>金额</th>
-                        <th>操作</th>
+                        <th class="num">入场日</th>
+                        <th class="text-end num">入场价</th>
+                        <th class="text-end num">当前价</th>
+                        <th class="text-end num">盈亏%</th>
+                        <th class="text-end num">止盈 / 止损</th>
+                        <th class="text-end num">金额</th>
+                        <th class="text-end">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -145,26 +134,26 @@
                             {% endif %}
                         </td>
                         <td>
-                            {{ trade.recommendation.name if trade.recommendation_id else trade.name }}
+                            <span>{{ trade.recommendation.name if trade.recommendation_id else trade.name }}</span>
                             {% if trade.source == 'manual' %}
-                            <span class="badge bg-info ms-1">手动</span>
+                            <span class="status-cell badge-manual ms-1">手动</span>
                             {% endif %}
                         </td>
-                        <td>{{ trade.entry_date }}</td>
-                        <td>{{ trade.entry_price | fmt }}</td>
-                        <td>{{ (trade.entry_price * (1 + (trade.return_pct or 0) / 100)) | fmt if trade.return_pct else '–' }}</td>
-                        <td class="{{ 'pnl-up' if (trade.return_pct or 0) > 0 else 'pnl-down' if (trade.return_pct or 0) < 0 else 'pnl-flat' }}">
+                        <td class="num">{{ trade.entry_date }}</td>
+                        <td class="text-end num">{{ trade.entry_price | fmt }}</td>
+                        <td class="text-end num">{{ (trade.entry_price * (1 + (trade.return_pct or 0) / 100)) | fmt if trade.return_pct else '–' }}</td>
+                        <td class="text-end num {{ 'pnl-up' if (trade.return_pct or 0) > 0 else 'pnl-down' if (trade.return_pct or 0) < 0 else 'pnl-flat' }}">
                             {{ '+' if (trade.return_pct or 0) > 0 else '' }}{{ (trade.return_pct or 0) | fmt }}%
                         </td>
-                        <td style="font-size:0.75rem;">
+                        <td class="text-end num">
                             {% set sl = trade.stop_loss_pct if trade.stop_loss_pct is not none else -5.0 %}
                             {% set tp = trade.take_profit_pct if trade.take_profit_pct is not none else 5.0 %}
-                            <span class="text-success">+{{ tp }}%</span> / <span class="text-danger">{{ sl }}%</span>
+                            <span class="pnl-up">+{{ tp }}%</span> / <span class="pnl-down">{{ sl }}%</span>
                         </td>
-                        <td style="font-size:0.85rem;">¥{{ '{:,.0f}'.format(trade.notional) }}</td>
-                        <td>
-                            <button class="btn btn-outline-danger btn-sm" onclick="closeTrade({{ trade.id }})">
-                                <i class="bi bi-x-lg"></i>
+                        <td class="text-end num">¥{{ '{:,.0f}'.format(trade.notional) }}</td>
+                        <td class="text-end">
+                            <button class="btn btn-outline-danger btn-sm" onclick="closeTrade({{ trade.id }})" title="手动平仓">
+                                <i class="bi bi-x-lg"></i>平仓
                             </button>
                         </td>
                     </tr>
@@ -173,31 +162,34 @@
             </table>
         </div>
         {% else %}
-        <div class="p-4 text-center text-muted">
-            <i class="bi bi-bag" style="font-size: 2rem;"></i>
-            <p class="mt-2 mb-0">暂无持仓</p>
-            <p class="text-muted" style="font-size:0.75rem;">执行管线后，strong_buy 推荐将自动创建模拟持仓</p>
+        <div class="empty-state">
+            <i class="bi bi-bag"></i>
+            <p>暂无持仓</p>
+            <p class="empty-sub">执行管线后，buy 与 strong_buy 推荐将自动创建模拟持仓</p>
         </div>
         {% endif %}
     </div>
 </div>
 
 <!-- Closed Positions -->
-<div class="section-title">已平仓 ({{ stats.closed_count }})</div>
+<div class="section-title">
+    <span>已平仓记录</span>
+    <span class="card-header-meta">{{ stats.closed_count }} 笔</span>
+</div>
 <div class="card">
     <div class="card-body p-0">
         {% if closed_trades %}
         <div class="table-responsive">
-            <table class="table table-striped mb-0">
+            <table class="table table-striped">
                 <thead>
                     <tr>
                         <th>代码</th>
                         <th>名称</th>
-                        <th>入场日</th>
-                        <th>出场日</th>
-                        <th>入场价</th>
-                        <th>出场价</th>
-                        <th>盈亏%</th>
+                        <th class="num">入场日</th>
+                        <th class="num">出场日</th>
+                        <th class="text-end num">入场价</th>
+                        <th class="text-end num">出场价</th>
+                        <th class="text-end num">盈亏%</th>
                         <th>原因</th>
                     </tr>
                 </thead>
@@ -212,27 +204,27 @@
                             {% endif %}
                         </td>
                         <td>
-                            {{ trade.recommendation.name if trade.recommendation_id else trade.name }}
+                            <span>{{ trade.recommendation.name if trade.recommendation_id else trade.name }}</span>
                             {% if trade.source == 'manual' %}
-                            <span class="badge bg-info ms-1">手动</span>
+                            <span class="status-cell badge-manual ms-1">手动</span>
                             {% endif %}
                         </td>
-                        <td>{{ trade.entry_date }}</td>
-                        <td>{{ trade.exit_date or '–' }}</td>
-                        <td>{{ trade.entry_price | fmt }}</td>
-                        <td>{{ (trade.exit_price or 0) | fmt }}</td>
-                        <td class="{{ 'pnl-up' if (trade.return_pct or 0) > 0 else 'pnl-down' if (trade.return_pct or 0) < 0 else 'pnl-flat' }}">
+                        <td class="num">{{ trade.entry_date }}</td>
+                        <td class="num">{{ trade.exit_date or '–' }}</td>
+                        <td class="text-end num">{{ trade.entry_price | fmt }}</td>
+                        <td class="text-end num">{{ (trade.exit_price or 0) | fmt }}</td>
+                        <td class="text-end num {{ 'pnl-up' if (trade.return_pct or 0) > 0 else 'pnl-down' if (trade.return_pct or 0) < 0 else 'pnl-flat' }}">
                             {{ '+' if (trade.return_pct or 0) > 0 else '' }}{{ (trade.return_pct or 0) | fmt }}%
                         </td>
                         <td>
                             {% if trade.exit_reason == 'stop_loss' %}
-                            <span class="badge bg-success">止损</span>
+                            <span class="status-cell badge-stop-loss">止损</span>
                             {% elif trade.exit_reason == 'take_profit' %}
-                            <span class="badge bg-danger">止盈</span>
+                            <span class="status-cell badge-take-profit">止盈</span>
                             {% elif trade.exit_reason == 'manual' %}
-                            <span class="badge bg-secondary">手动</span>
+                            <span class="status-cell badge-exit-other">手动</span>
                             {% else %}
-                            <span class="badge bg-secondary">{{ trade.exit_reason or '–' }}</span>
+                            <span class="status-cell badge-exit-other">{{ trade.exit_reason or '–' }}</span>
                             {% endif %}
                         </td>
                     </tr>
@@ -241,9 +233,9 @@
             </table>
         </div>
         {% else %}
-        <div class="p-4 text-center text-muted">
-            <i class="bi bi-archive" style="font-size: 2rem;"></i>
-            <p class="mt-2 mb-0">暂无平仓记录</p>
+        <div class="empty-state">
+            <i class="bi bi-archive"></i>
+            <p>暂无平仓记录</p>
         </div>
         {% endif %}
     </div>
@@ -256,7 +248,7 @@
         e.preventDefault();
         const btn = document.getElementById('add-submit-btn');
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>添加中...';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>添加中...';
 
         const data = {
             code: document.getElementById('add-code').value.trim(),
@@ -279,12 +271,12 @@
             } else {
                 alert(result.message || '添加失败');
                 btn.disabled = false;
-                btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>添加';
+                btn.innerHTML = '<i class="bi bi-check-lg"></i>确认添加';
             }
         } catch (e) {
             alert('网络错误: ' + e.message);
             btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>添加';
+            btn.innerHTML = '<i class="bi bi-check-lg"></i>确认添加';
         }
     }
 
@@ -303,11 +295,11 @@
         }
     }
 
-    async function manualRefresh() {
-        const btn = event.target.closest('button');
+    async function manualRefresh(ev) {
+        const btn = ev.target.closest('button');
         const orig = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>刷新中';
 
         try {
             const resp = await fetch('/simulation/update', { method: 'POST' });
@@ -325,7 +317,6 @@
         }
     }
 
-    // Auto-refresh prices every 30 min during market hours
     function isMarketHours() {
         const now = new Date();
         const day = now.getDay();

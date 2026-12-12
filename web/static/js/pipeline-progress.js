@@ -31,7 +31,7 @@
             if (recent) {
                 const rows = data.runs.map(run => {
                     const row = element('tr', '');
-                    const date = element('td', '');
+                    const date = element('td', '', 'num');
                     const link = element('a', run.date);
                     link.href = `/pipeline/${run.id}`;
                     date.append(link);
@@ -39,7 +39,7 @@
                     renderStatus(status, run.status);
                     row.append(date, status, element('td', run.regime));
                     for (const stage of ['S0', 'S1', 'S2', 'S3', 'S4']) {
-                        row.append(element('td', run.stages[stage] ?? '–'));
+                        row.append(element('td', run.stages[stage] ?? '–', 'text-end num'));
                     }
                     return row;
                 });

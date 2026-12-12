@@ -1,21 +1,26 @@
 {% extends "base.html" %}
-{% block title %}仪表盘 — 尾盘分析系统{% endblock %}
+{% block title %}仪表盘 · 尾盘分析系统{% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <h1><i class="bi bi-speedometer2 me-2"></i>仪表盘</h1>
+    <h1>仪表盘</h1>
+    <div class="page-header-actions">
+        <a href="/pipeline" class="btn btn-primary btn-sm">
+            <i class="bi bi-play-fill"></i>执行管线
+        </a>
+    </div>
 </div>
 
-<!-- Quick Stats Row -->
+<!-- KPI Overview -->
 <div class="dashboard-stats mb-4">
     <div>
         <div class="stat-card primary">
             <div class="stat-label">今日推荐</div>
             <div class="stat-value">{{ stats.strong_buy_count + stats.buy_count }}</div>
             <div class="stat-sub">
-                <span class="badge badge-strong-buy me-1">{{ stats.strong_buy_count }} 强买</span>
-                <span class="badge badge-buy me-1">{{ stats.buy_count }} 买入</span>
-                <span class="badge badge-watch">{{ stats.watch_count }} 关注</span>
+                <span class="meta-item is-strong-buy">强买 {{ stats.strong_buy_count }}</span>
+                <span class="meta-item is-buy">买入 {{ stats.buy_count }}</span>
+                <span class="meta-item is-watch">关注 {{ stats.watch_count }}</span>
             </div>
         </div>
     </div>
@@ -27,7 +32,7 @@
         </div>
     </div>
     <div>
-        <div class="stat-card {{ 'success' if stats.cumulative_return > 0 else 'danger' if stats.cumulative_return < 0 else '' }}">
+        <div class="stat-card {{ 'danger' if stats.cumulative_return > 0 else 'success' if stats.cumulative_return < 0 else '' }}">
             <div class="stat-label">模拟累计收益</div>
             <div class="stat-value {{ 'pnl-up' if stats.cumulative_return > 0 else 'pnl-down' if stats.cumulative_return < 0 else '' }}">
                 {{ '+' if stats.cumulative_return > 0 else '' }}{{ stats.cumulative_return }}%
@@ -37,21 +42,21 @@
     </div>
     <div>
         <div class="stat-card accent">
-            <div class="stat-label">Live Snapshot</div>
+            <div class="stat-label">实盘快照天数</div>
             <div class="stat-value">{{ stats.snapshot_days }}</div>
-            <div class="stat-sub">{{ stats.snapshot_files }} 个文件</div>
+            <div class="stat-sub">{{ stats.snapshot_files }} 个快照文件</div>
         </div>
     </div>
     <div>
         <div class="stat-card">
             <div class="stat-label">市场状态</div>
-            <div class="stat-value" style="font-size: 1rem;">
+            <div class="stat-value is-compact">
                 {% if stats.regime == 'bull' %}
-                <span class="regime-bull"><i class="bi bi-arrow-up-circle-fill me-1"></i>牛市</span>
+                <span class="regime-bull"><i class="bi bi-arrow-up-circle-fill"></i>牛市</span>
                 {% elif stats.regime == 'bear' %}
-                <span class="regime-bear"><i class="bi bi-arrow-down-circle-fill me-1"></i>熊市</span>
+                <span class="regime-bear"><i class="bi bi-arrow-down-circle-fill"></i>熊市</span>
                 {% else %}
-                <span class="regime-neutral"><i class="bi bi-dash-circle me-1"></i>{{ stats.regime if stats.regime != '–' else '未知' }}</span>
+                <span class="regime-neutral"><i class="bi bi-dash-circle"></i>{{ stats.regime if stats.regime != '–' else '未知' }}</span>
                 {% endif %}
             </div>
             <div class="stat-sub">
@@ -61,109 +66,122 @@
     </div>
 </div>
 
-<!-- Recent Runs & Next Schedule -->
+<!-- Recent Runs & Operations -->
 <div class="row g-3">
     <div class="col-xl-8">
         <div class="card">
-            <div class="card-header">最近执行记录 <small class="text-muted ms-2" data-live-note>自动更新</small></div>
+            <div class="card-header">
+                <span>最近执行记录</span>
+                <span class="card-header-meta" data-live-note>自动更新</span>
+            </div>
             <div class="card-body p-0">
-                <table class="table table-striped mb-0">
-                    <thead>
-                        <tr>
-                            <th>日期</th>
-                            <th>状态</th>
-                            <th>市场</th>
-                            <th>S0</th>
-                            <th>S1</th>
-                            <th>S2</th>
-                            <th>S3</th>
-                            <th>S4</th>
-                        </tr>
-                    </thead>
-                    <tbody data-pipeline-recent>
-                        {% for run in recent_runs %}
-                        <tr>
-                            <td>{{ run.trading_date }}</td>
-                            <td><span class="status-dot {{ run.status }}"></span>{{ run.status }}</td>
-                            <td>{{ run.regime }}</td>
-                            {% set stages = run.stages_json | from_json if run.stages_json else {} %}
-                            <td>{{ stages.get('S0', '–') }}</td>
-                            <td>{{ stages.get('S1', '–') }}</td>
-                            <td>{{ stages.get('S2', '–') }}</td>
-                            <td>{{ stages.get('S3', '–') }}</td>
-                            <td>{{ stages.get('S4', '–') }}</td>
-                        </tr>
-                        {% else %}
-                        <tr><td colspan="8" class="text-center text-muted">暂无执行记录</td></tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-striped">
+                        <thead>
+                            <tr>
+                                <th>日期</th>
+                                <th>状态</th>
+                                <th>市场</th>
+                                <th class="text-end num">S0</th>
+                                <th class="text-end num">S1</th>
+                                <th class="text-end num">S2</th>
+                                <th class="text-end num">S3</th>
+                                <th class="text-end num">S4</th>
+                            </tr>
+                        </thead>
+                        <tbody data-pipeline-recent>
+                            {% for run in recent_runs %}
+                            <tr>
+                                <td><a href="/pipeline/{{ run.id }}" class="num">{{ run.trading_date }}</a></td>
+                                <td><span class="status-dot {{ run.status }}"></span>{{ run.status }}</td>
+                                <td>{{ run.regime }}</td>
+                                {% set stages = run.stages_json | from_json if run.stages_json else {} %}
+                                <td class="text-end num">{{ stages.get('S0', '–') }}</td>
+                                <td class="text-end num">{{ stages.get('S1', '–') }}</td>
+                                <td class="text-end num">{{ stages.get('S2', '–') }}</td>
+                                <td class="text-end num">{{ stages.get('S3', '–') }}</td>
+                                <td class="text-end num">{{ stages.get('S4', '–') }}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="8">
+                                    <div class="empty-state">
+                                        <i class="bi bi-inbox"></i>
+                                        <p>暂无执行记录</p>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
 
     <div class="col-xl-4">
         <div class="dashboard-side-stack">
-        <div class="card">
-            <div class="card-header">
-                自动执行
-                {% if stats.scheduler_active %}
-                <span class="status-dot completed ms-1"></span>
-                {% else %}
-                <span class="status-dot failed ms-1"></span>
-                {% endif %}
+            <div class="card">
+                <div class="card-header">
+                    <span>自动执行</span>
+                    <span class="card-header-meta">
+                        {% if stats.scheduler_active %}
+                        <span class="status-dot completed"></span>运行中
+                        {% else %}
+                        <span class="status-dot failed"></span>未启动
+                        {% endif %}
+                    </span>
+                </div>
+                <div class="card-body">
+                    <div class="scheduler-panel">
+                        {% if stats.scheduler_active %}
+                        <div class="countdown" id="next-run-countdown">计算中...</div>
+                        {% else %}
+                        <div class="scheduler-offline">调度器未启动</div>
+                        {% endif %}
+                        <p class="scheduler-meta">
+                            <i class="bi bi-alarm me-1"></i>下次计划 {{ stats.scheduler_next_display }}
+                        </p>
+                        <p class="scheduler-sub">
+                            {{ '交易日 14:35 自动触发尾盘扫描' if stats.scheduler_active else '可在环境变量中启用自动调度' }}
+                        </p>
+                    </div>
+                </div>
             </div>
-            <div class="card-body text-center">
-                {% if stats.scheduler_active %}
-                <div class="countdown" id="next-run-countdown">计算中...</div>
-                <p class="text-muted mt-2 mb-0" style="font-size: 0.8rem;">
-                    <i class="bi bi-alarm me-1"></i>下次 {{ stats.scheduler_next_display }}
-                </p>
-                {% else %}
-                <div class="scheduler-offline">未启动</div>
-                <p class="text-muted mt-2 mb-0" style="font-size: 0.8rem;">
-                    <i class="bi bi-alarm me-1"></i>下次 {{ stats.scheduler_next_display }}
-                </p>
-                {% endif %}
-                <p class="text-muted mt-1" style="font-size: 0.72rem;">
-                    {{ '调度器运行中' if stats.scheduler_active else '调度器未启动' }}
-                </p>
-            </div>
-        </div>
 
-        <div class="card">
-            <div class="card-header">快捷操作</div>
-            <div class="card-body">
-                <div class="quick-action-grid">
-                <a href="/pipeline" class="quick-action primary">
-                    <i class="bi bi-play-circle"></i>
-                    <span>执行管线</span>
-                </a>
-                <a href="/backtest" class="quick-action">
-                    <i class="bi bi-clock-history"></i>
-                    <span>运行回测</span>
-                </a>
-                <a href="/config" class="quick-action">
-                    <i class="bi bi-sliders"></i>
-                    <span>阈值配置</span>
-                </a>
-                <a href="/config/api" class="quick-action">
-                    <i class="bi bi-key"></i>
-                    <span>API Key</span>
-                </a>
+            <div class="card">
+                <div class="card-header">
+                    <span>快捷入口</span>
+                </div>
+                <div class="card-body">
+                    <div class="quick-action-grid">
+                        <a href="/pipeline" class="quick-action primary">
+                            <i class="bi bi-play-circle"></i>
+                            <span>执行管线</span>
+                        </a>
+                        <a href="/backtest" class="quick-action">
+                            <i class="bi bi-clock-history"></i>
+                            <span>运行回测</span>
+                        </a>
+                        <a href="/config" class="quick-action">
+                            <i class="bi bi-sliders"></i>
+                            <span>阈值配置</span>
+                        </a>
+                        <a href="/config/api" class="quick-action">
+                            <i class="bi bi-key"></i>
+                            <span>API Key</span>
+                        </a>
+                    </div>
                 </div>
             </div>
         </div>
-        </div>
     </div>
 </div>
-
 {% endblock %}
 
 {% block extra_scripts %}
 <script src="{{ url_for('static', filename='js/pipeline-progress.js') }}" data-poll-seconds="{{ config.PIPELINE_POLL_SECONDS }}" defer></script>
 <script>
-    // Countdown to next 14:35
     const schedulerActive = {{ 'true' if stats.scheduler_active else 'false' }};
     function updateCountdown() {
         if (!schedulerActive) return;
@@ -173,7 +191,6 @@
         if (next <= now) {
             next.setDate(next.getDate() + 1);
         }
-        // Skip weekends
         if (next.getDay() === 0) next.setDate(next.getDate() + 1);
         if (next.getDay() === 6) next.setDate(next.getDate() + 2);
 

@@ -1,24 +1,31 @@
 {% extends "base.html" %}
-{% block title %}阈值配置 — 尾盘分析系统{% endblock %}
+{% block title %}阈值配置 · 尾盘分析系统{% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <h1><i class="bi bi-sliders me-2"></i>阈值配置</h1>
-    <div>
+    <h1>阈值配置</h1>
+    <div class="page-header-actions">
+        <a href="/config/api" class="btn btn-outline-light btn-sm">
+            <i class="bi bi-key"></i>API Key 配置
+        </a>
         <button class="btn btn-primary btn-sm" id="save-all-btn" onclick="saveAllConfig()">
-            <i class="bi bi-check-lg me-1"></i>保存全部
+            <i class="bi bi-check-lg"></i>保存全部
         </button>
     </div>
 </div>
 
-<ul class="nav nav-tabs mb-3" id="configTabs" role="tablist">
-    <li class="nav-item">
-        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-live" type="button">实盘阈值</button>
-    </li>
-    <li class="nav-item">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-backtest" type="button">回测阈值</button>
-    </li>
-</ul>
+<div class="config-toolbar">
+    <ul class="nav nav-tabs mb-0" id="configTabs" role="tablist">
+        <li class="nav-item">
+            <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-live" type="button">实盘阈值</button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-backtest" type="button">回测阈值</button>
+        </li>
+    </ul>
+    <input type="search" class="form-control form-control-sm config-search" id="config-filter"
+           placeholder="筛选参数名或说明..." aria-label="筛选参数" oninput="filterConfig(this.value)">
+</div>
 
 <div class="tab-content">
     <!-- Live Thresholds -->
@@ -42,7 +49,7 @@
                     <div class="accordion-body">
                         <div class="config-grid">
                             {% for item in items %}
-                            <div class="config-row">
+                            <div class="config-row" data-search="{{ (item.key ~ ' ' ~ (item.description or '')) | lower }}">
                                 <div>
                                     <div class="config-key">{{ item.key }}</div>
                                     <div class="config-desc">{{ item.description }}</div>
@@ -82,7 +89,7 @@
                     <div class="accordion-body">
                         <div class="config-grid">
                             {% for item in items %}
-                            <div class="config-row">
+                            <div class="config-row" data-search="{{ (item.key ~ ' ' ~ (item.description or '')) | lower }}">
                                 <div>
                                     <div class="config-key">{{ item.key }}</div>
                                     <div class="config-desc">{{ item.description }}</div>
@@ -105,22 +112,41 @@
 
 {% block extra_scripts %}
 <script>
+    function filterConfig(query) {
+        const q = query.trim().toLowerCase();
+        document.querySelectorAll('.accordion-item').forEach(item => {
+            const rows = item.querySelectorAll('.config-row');
+            let visible = 0;
+            rows.forEach(row => {
+                const match = !q || row.dataset.search.includes(q);
+                row.style.display = match ? '' : 'none';
+                if (match) visible++;
+            });
+            item.style.display = visible > 0 ? '' : 'none';
+            if (q && visible > 0) {
+                const collapse = item.querySelector('.accordion-collapse');
+                if (collapse && !collapse.classList.contains('show')) {
+                    collapse.classList.add('show');
+                    item.querySelector('.accordion-button')?.classList.remove('collapsed');
+                }
+            }
+        });
+    }
+
     async function saveAllConfig() {
         const inputs = document.querySelectorAll('.config-input');
         const data = {};
-        let count = 0;
         inputs.forEach(input => {
             const key = input.dataset.key;
             const val = input.value.trim();
             if (key && val) {
                 data[key] = val;
-                count++;
             }
         });
 
         const btn = document.getElementById('save-all-btn');
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中...';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>保存中...';
 
         try {
             const resp = await fetch('/config/save', {
@@ -131,16 +157,16 @@
             const result = await resp.json();
             if (result.status === 'ok') {
                 btn.className = 'btn btn-success btn-sm';
-                btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>已保存 ' + result.updated + ' 项';
+                btn.innerHTML = '<i class="bi bi-check-lg"></i>已保存 ' + result.updated + ' 项';
             }
         } catch (e) {
             btn.className = 'btn btn-danger btn-sm';
-            btn.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>保存失败';
+            btn.innerHTML = '<i class="bi bi-exclamation-triangle"></i>保存失败';
         }
         setTimeout(() => {
             btn.disabled = false;
             btn.className = 'btn btn-primary btn-sm';
-            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>保存全部';
+            btn.innerHTML = '<i class="bi bi-check-lg"></i>保存全部';
         }, 3000);
     }
 </script>

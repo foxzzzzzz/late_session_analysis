@@ -1,62 +1,69 @@
 {% extends "base.html" %}
-{% block title %}API 配置 — 尾盘分析系统{% endblock %}
+{% block title %}API 配置 · 尾盘分析系统{% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <h1><i class="bi bi-key me-2"></i>LLM API Key 配置</h1>
-    <a href="/config" class="btn btn-outline-light btn-sm">
-        <i class="bi bi-arrow-left me-1"></i>返回阈值配置
-    </a>
+    <h1>LLM API Key 配置</h1>
+    <div class="page-header-actions">
+        <a href="/config" class="btn btn-outline-light btn-sm">
+            <i class="bi bi-arrow-left"></i>返回阈值配置
+        </a>
+    </div>
 </div>
 
 <div class="row justify-content-center">
     <div class="col-lg-6">
         <div class="card">
+            <div class="card-header">
+                <span>模型连接凭证</span>
+            </div>
             <div class="card-body">
                 <form id="api-form" onsubmit="saveApiConfig(event)">
                     <div class="mb-3">
-                        <label class="form-label">API Key</label>
+                        <label class="form-label" for="api-key">API Key</label>
                         <div class="input-group">
                             <input type="password" class="form-control" id="api-key" name="llm_api_key"
                                    placeholder="sk-..." value="{{ api_key.value if api_key else '' }}">
-                            <button class="btn btn-outline-light" type="button" onclick="toggleApiKey()">
+                            <button class="btn btn-outline-light" type="button" onclick="toggleApiKey()" aria-label="显示或隐藏 API Key">
                                 <i class="bi bi-eye" id="toggle-icon"></i>
                             </button>
                         </div>
                         <div class="form-text">
-                            当前: <code>{{ masked_key }}</code>
+                            当前已配置: <code>{{ masked_key }}</code>
                         </div>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">API Base URL</label>
-                        <input type="text" class="form-control" name="llm_api_base"
+                        <label class="form-label" for="api-base">API Base URL</label>
+                        <input type="text" class="form-control" id="api-base" name="llm_api_base"
                                value="{{ api_base.value if api_base else 'https://api.deepseek.com/v1' }}">
                         <div class="form-text">LLM 服务的 API 端点地址</div>
                     </div>
 
-                    <div class="mb-3">
-                        <label class="form-label">Model</label>
-                        <input type="text" class="form-control" name="llm_model"
+                    <div class="mb-4">
+                        <label class="form-label" for="api-model">Model</label>
+                        <input type="text" class="form-control" id="api-model" name="llm_model"
                                value="{{ model.value if model else 'deepseek-chat' }}">
-                        <div class="form-text">模型名称，如 deepseek-chat, gpt-4o 等</div>
+                        <div class="form-text">模型名称，例如 deepseek-chat、gpt-4o 等</div>
                     </div>
 
                     <button type="submit" class="btn btn-primary w-100" id="save-btn">
-                        <i class="bi bi-check-lg me-1"></i>保存配置
+                        <i class="bi bi-check-lg"></i>保存配置
                     </button>
                 </form>
             </div>
         </div>
 
         <div class="card mt-3">
-            <div class="card-header">连接测试</div>
-            <div class="card-body">
-                <p class="text-muted mb-2" style="font-size: 0.85rem;">
-                    保存后可通过管线执行来验证 API Key 是否有效。
+            <div class="card-header">
+                <span>连接验证</span>
+            </div>
+            <div class="card-body d-flex align-items-center justify-content-between gap-3 flex-wrap">
+                <p class="text-secondary mb-0">
+                    保存后可通过管线执行来验证 API Key 与模型端点是否可用。
                 </p>
                 <a href="/pipeline" class="btn btn-outline-light btn-sm">
-                    <i class="bi bi-play-circle me-1"></i>前往管线执行
+                    <i class="bi bi-play-circle"></i>前往管线执行
                 </a>
             </div>
         </div>
@@ -90,7 +97,7 @@
 
         const btn = document.getElementById('save-btn');
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>保存中...';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>保存中...';
 
         try {
             const resp = await fetch('/config/api/save', {
@@ -101,16 +108,16 @@
             const result = await resp.json();
             if (result.status === 'ok') {
                 btn.className = 'btn btn-success w-100';
-                btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>已保存';
+                btn.innerHTML = '<i class="bi bi-check-lg"></i>已保存';
             }
         } catch (e) {
             btn.className = 'btn btn-danger w-100';
-            btn.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i>保存失败';
+            btn.innerHTML = '<i class="bi bi-exclamation-triangle"></i>保存失败';
         }
         setTimeout(() => {
             btn.disabled = false;
             btn.className = 'btn btn-primary w-100';
-            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>保存配置';
+            btn.innerHTML = '<i class="bi bi-check-lg"></i>保存配置';
         }, 3000);
     }
 </script>

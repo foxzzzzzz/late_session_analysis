@@ -1,90 +1,89 @@
 {% extends "base.html" %}
-{% block title %}管线执行 — 尾盘分析系统{% endblock %}
+{% block title %}管线执行 · 尾盘分析系统{% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <h1><i class="bi bi-play-circle me-2"></i>管线执行</h1>
-    <div class="d-flex gap-2">
+    <h1>管线执行</h1>
+    <div class="page-header-actions">
         <button class="btn btn-primary btn-sm" id="run-btn-test" onclick="triggerPipeline(true)">
-            <i class="bi bi-play-fill me-1"></i>快速测试 (单轮)
+            <i class="bi bi-play-fill"></i>快速测试 (单轮)
         </button>
         <button class="btn btn-outline-danger btn-sm" id="run-btn-full" onclick="triggerPipeline(false)">
-            <i class="bi bi-lightning-fill me-1"></i>完整执行 (多轮循环)
+            <i class="bi bi-lightning-fill"></i>完整执行 (多轮循环)
         </button>
     </div>
 </div>
 
-<div class="row g-3 mb-3">
-    <div class="col-4 col-md-2">
-        <div class="stat-card accent">
-            <div class="stat-label">快照天数</div>
-            <div class="stat-value">{{ snap_days }}</div>
-        </div>
+<div class="kpi-grid-3 mb-4">
+    <div class="stat-card accent">
+        <div class="stat-label">快照天数</div>
+        <div class="stat-value">{{ snap_days }}</div>
     </div>
-    <div class="col-4 col-md-2">
-        <div class="stat-card">
-            <div class="stat-label">快照文件</div>
-            <div class="stat-value">{{ snap_files }}</div>
-        </div>
+    <div class="stat-card">
+        <div class="stat-label">快照文件</div>
+        <div class="stat-value">{{ snap_files }}</div>
     </div>
-    <div class="col-4 col-md-2">
-        <div class="stat-card">
-            <div class="stat-label">快照目录</div>
-            <div class="stat-value" style="font-size:0.75rem;">{{ snap_dir }}</div>
-        </div>
+    <div class="stat-card">
+        <div class="stat-label">快照目录</div>
+        <div class="stat-value is-path" title="{{ snap_dir }}">{{ snap_dir }}</div>
     </div>
 </div>
 
-<!-- Terminal -->
-<div class="card mb-3">
-    <div class="card-header d-flex justify-content-between align-items-center">
-        <span><i class="bi bi-terminal me-1"></i>执行日志</span>
-        <span id="terminal-status" class="text-muted" style="font-size:0.75rem;">等待执行...</span>
+<!-- Live Terminal -->
+<div class="card mb-4">
+    <div class="card-header">
+        <span><i class="bi bi-terminal me-2"></i>执行日志</span>
+        <span id="terminal-status" class="card-header-meta">等待执行</span>
     </div>
     <div class="card-body p-0">
         <div class="terminal" id="terminal-log">
-            <div class="connected">等待管线执行... 点击上方按钮开始。</div>
+            <div class="connected">等待管线执行，点击上方按钮开始。</div>
         </div>
     </div>
 </div>
 
 <!-- Run History -->
 <div class="card">
-    <div class="card-header">执行历史</div>
+    <div class="card-header">
+        <span>执行历史</span>
+        <span class="card-header-meta">{{ runs | length }} 条记录</span>
+    </div>
     <div class="card-body p-0">
         {% if runs %}
-        <table class="table table-striped mb-0">
-            <thead>
-                <tr>
-                    <th>日期</th>
-                    <th>状态</th>
-                    <th>市场</th>
-                    <th>开始</th>
-                    <th>结束</th>
-                    <th>操作</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for run in runs %}
-                <tr>
-                    <td>{{ run.trading_date }}</td>
-                    <td><span class="status-dot {{ run.status }}"></span>{{ run.status }}</td>
-                    <td>{{ run.regime }}</td>
-                    <td style="font-size:0.78rem;">{{ run.started_at.strftime('%H:%M:%S') if run.started_at else '–' }}</td>
-                    <td style="font-size:0.78rem;">{{ run.finished_at.strftime('%H:%M:%S') if run.finished_at else '–' }}</td>
-                    <td>
-                        <a href="/pipeline/{{ run.id }}" class="btn btn-outline-light btn-sm">
-                            <i class="bi bi-eye"></i>
-                        </a>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+        <div class="table-responsive">
+            <table class="table table-striped">
+                <thead>
+                    <tr>
+                        <th>日期</th>
+                        <th>状态</th>
+                        <th>市场</th>
+                        <th class="num">开始</th>
+                        <th class="num">结束</th>
+                        <th class="text-end">详情</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for run in runs %}
+                    <tr>
+                        <td class="num"><a href="/pipeline/{{ run.id }}">{{ run.trading_date }}</a></td>
+                        <td><span class="status-dot {{ run.status }}"></span>{{ run.status }}</td>
+                        <td>{{ run.regime }}</td>
+                        <td class="num">{{ run.started_at.strftime('%H:%M:%S') if run.started_at else '–' }}</td>
+                        <td class="num">{{ run.finished_at.strftime('%H:%M:%S') if run.finished_at else '–' }}</td>
+                        <td class="text-end">
+                            <a href="/pipeline/{{ run.id }}" class="btn btn-outline-light btn-sm" title="查看详情">
+                                <i class="bi bi-eye"></i>查看
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
         {% else %}
-        <div class="p-4 text-center text-muted">
-            <i class="bi bi-inbox" style="font-size: 2rem;"></i>
-            <p class="mt-2 mb-0">暂无执行记录</p>
+        <div class="empty-state">
+            <i class="bi bi-inbox"></i>
+            <p>暂无执行记录</p>
         </div>
         {% endif %}
     </div>
@@ -124,12 +123,12 @@
         const btnFull = document.getElementById('run-btn-full');
         btnTest.disabled = true;
         btnFull.disabled = true;
-        btnTest.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>';
-        btnFull.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>';
+        btnTest.innerHTML = '<span class="spinner-border spinner-border-sm"></span>执行中';
+        btnFull.innerHTML = '<span class="spinner-border spinner-border-sm"></span>执行中';
 
         clearTerminal();
         appendLog('SYS', 'INFO', `正在启动管线 (${modeLabel})...`);
-        statusEl.textContent = '启动中...';
+        statusEl.textContent = '启动中';
 
         try {
             const resp = await fetch('/pipeline/run', {
@@ -202,12 +201,10 @@
             }
             eventSource.close();
             resetBtn();
-            // Reload page after a delay to show updated history
             setTimeout(() => location.reload(), 2000);
         });
 
         eventSource.onerror = () => {
-            // EventSource auto-reconnects; if it fails permanently, handle here
             if (eventSource.readyState === EventSource.CLOSED) {
                 appendLog('SYS', 'WARN', 'SSE 连接已关闭');
                 resetBtn();
@@ -220,8 +217,8 @@
         const btnFull = document.getElementById('run-btn-full');
         btnTest.disabled = false;
         btnFull.disabled = false;
-        btnTest.innerHTML = '<i class="bi bi-play-fill me-1"></i>快速测试 (单轮)';
-        btnFull.innerHTML = '<i class="bi bi-lightning-fill me-1"></i>完整执行 (多轮循环)';
+        btnTest.innerHTML = '<i class="bi bi-play-fill"></i>快速测试 (单轮)';
+        btnFull.innerHTML = '<i class="bi bi-lightning-fill"></i>完整执行 (多轮循环)';
     }
 </script>
 {% endblock %}
